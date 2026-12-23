@@ -605,3 +605,9 @@ def test_matriz_proxy_lock(tmp_path,monkeypatch):
         assert not terminou.is_set(),i
         r._lock.release();t.join(5)
         assert terminou.is_set() and not t.is_alive(),i
+
+def test_recover_stale_startup(tmp_path):
+    r=Repo(str(tmp_path/"t.db"));pid=r.add_product(prod())
+    rid=r.reserve(pid,"@c",5);assert rid
+    assert r.recover_stale(minutes=0)==1
+    assert r.db.execute("SELECT status FROM reservations").fetchone()[0]=="UNKNOWN"
