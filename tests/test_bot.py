@@ -528,3 +528,8 @@ def test_internos_proxy_bloqueados(tmp_path):
     for obj,attr in [(r.db,"_c"),(r.db,"_l"),(cur,"_c"),(cur,"_l"),(cur,"connection")]:
         with pytest.raises(AttributeError): getattr(obj,attr)
     assert not hasattr(r,"_conn") and cur.fetchone()[0]==1
+
+def test_proxy_sem_dict(tmp_path):
+    r=Repo(str(tmp_path/"t.db"));cur=r.db.execute("SELECT 1")
+    assert not hasattr(r.db,"__dict__") and not hasattr(cur,"__dict__")
+    assert cur.fetchone()[0]==1
