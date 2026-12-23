@@ -232,3 +232,22 @@ def test_retentativa_failed_e_bloqueios(tmp_path,monkeypatch):
     with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=True,json=lambda:{"ok":True})): assert pub.publish(pid,"oi")[0]
     assert _status(r)=="SENT" and r.db.execute("SELECT COUNT(*) FROM reservations WHERE status IN ('PENDING','SENT','UNKNOWN')").fetchone()[0]==1
     with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=True,json=lambda:{"ok":True})): assert not pub.publish(pid,"oi")[0]
+
+def test_unknown_bloqueia_segunda_sem_http(tmp_path,monkeypatch):
+    import requests as rq
+    for exc in [rq.Timeout,rq.ConnectionError,rq.RequestException,RuntimeError]:
+        pub,r,pid=_pub(tmp_path,monkeypatch);pub.daily_limit=5
+        with patch("app.publisher.telegram.requests.post",side_effect=exc) as m:
+            assert not pub.publish(pid,"oi")[0];assert m.call_count==1
+            assert not pub.publish(pid,"oi")[0];assert m.call_count==1  # sem nova requisição
+        assert _status(r)=="UNKNOWN" and r.count_today()==1
+        assert r.db.execute("SELECT COUNT(*) FROM reservations WHERE status IN ('PENDING','SENT','UNKNOWN')").fetchone()[0]==1
+        _clean(r)
+def test_unknown_limite1_bloqueia_outro(tmp_path,monkeypatch):
+    import requests as rq
+    pub,r,pid=_pub(tmp_path,monkeypatch);pub.daily_limit=1
+    pid2=r.add_product(prod(url="https://exemplo.com/z",affiliate_url="https://exemplo.com/az"))
+    with patch("app.publisher.telegram.requests.post",side_effect=rq.Timeout): pub.publish(pid,"oi")
+    with patch("app.publisher.telegram.requests.post") as m:
+        assert not pub.publish(pid2,"oi")[0];assert m.call_count==0
+    assert _status(r)=="UNKNOWN"
