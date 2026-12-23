@@ -196,3 +196,39 @@ def test_spy_timezone(tmp_path,monkeypatch):
     pub=Publisher(r,config=cfg)
     with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=True,json=lambda:{"ok":True})): pub.publish(pid,"oi")
     assert calls and (calls[0][1].get("tz")=="UTC" or "UTC" in calls[0][0])
+
+def _status(r): return r.db.execute("SELECT status FROM reservations ORDER BY id DESC").fetchone()[0]
+def _clean(r):
+    r.db.execute("DELETE FROM reservations");r.db.execute("DELETE FROM publications");r.db.execute("DELETE FROM price_history");r.db.execute("DELETE FROM products");r.db.commit()
+def test_matriz_http_completa(tmp_path,monkeypatch):
+    casos=[(200,{"ok":True},"SENT"),(200,{"ok":False},"FAILED"),(400,{"ok":False},"FAILED"),(500,{"ok":False},"FAILED"),
+           (400,{"ok":True},"UNKNOWN"),(500,{"ok":True},"UNKNOWN"),(200,{},"UNKNOWN"),(200,None,"UNKNOWN"),(200,[],"UNKNOWN"),(200,"x","UNKNOWN"),(200,{"ok":"sim"},"UNKNOWN")]
+    for code,data,esperado in casos:
+        pub,r,pid=_pub(tmp_path,monkeypatch)
+        with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=code<400,status_code=code,json=lambda d=data:d)): pub.publish(pid,"oi")
+        assert _status(r)==esperado,(code,data)
+        _clean(r)
+def test_excecoes_variadas_unknown(tmp_path,monkeypatch):
+    import requests as rq
+    class RespOkRuim:
+        @property
+        def ok(self): raise RuntimeError("ok")
+        def json(self): return {"ok":True}
+    efeitos=[RuntimeError("post"),rq.RequestException("gen")]
+    for exc in efeitos:
+        pub,r,pid=_pub(tmp_path,monkeypatch)
+        with patch("app.publisher.telegram.requests.post",side_effect=exc): assert not pub.publish(pid,"oi")[0]
+        assert _status(r)=="UNKNOWN" and r.count_today()==1;_clean(r)
+    pub,r,pid=_pub(tmp_path,monkeypatch)
+    with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=True,json=Mock(side_effect=RuntimeError("json")))): assert not pub.publish(pid,"oi")[0]
+    assert _status(r)=="UNKNOWN";_clean(r)
+    pub,r,pid=_pub(tmp_path,monkeypatch)
+    with patch("app.publisher.telegram.requests.post",return_value=RespOkRuim()): assert not pub.publish(pid,"oi")[0]
+    assert _status(r)=="UNKNOWN"
+def test_retentativa_failed_e_bloqueios(tmp_path,monkeypatch):
+    pub,r,pid=_pub(tmp_path,monkeypatch)
+    with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=True,json=lambda:{"ok":False})): pub.publish(pid,"oi")
+    assert _status(r)=="FAILED"
+    with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=True,json=lambda:{"ok":True})): assert pub.publish(pid,"oi")[0]
+    assert _status(r)=="SENT" and r.db.execute("SELECT COUNT(*) FROM reservations WHERE status IN ('PENDING','SENT','UNKNOWN')").fetchone()[0]==1
+    with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=True,json=lambda:{"ok":True})): assert not pub.publish(pid,"oi")[0]
