@@ -2,7 +2,7 @@ import time, requests, threading
 from .admin.commands import handle
 class TelegramBot:
     def __init__(self,config,repo,session=requests):
-        self.config=config;self.repo=repo;self.session=session;self.offset=None;self.running=False;self._stop=threading.Event();self._lock=threading.RLock()
+        self.config=config;self.repo=repo;self.session=session;self.offset=int(repo.get_setting("telegram_offset")) if repo.get_setting("telegram_offset") else None;self.running=False;self._stop=threading.Event();self._lock=threading.RLock()
     def api(self,method,**kw):
         with self._lock:
             if self._stop.is_set(): raise RuntimeError("bot encerrado")
@@ -22,7 +22,7 @@ class TelegramBot:
             reply=handle(cmd,self.repo,user_id=(msg.get("from") or {}).get("id"),config=self.config)
             chat=(msg.get("chat") or {}).get("id")
             if chat is not None: self.api("sendMessage",chat_id=chat,text=reply)
-        self.offset=update.get("update_id",-1)+1
+        self.offset=update.get("update_id",-1)+1;self.repo.set_setting("telegram_offset",self.offset)
         return reply
     def poll_once(self):
         if not self.running and self._stop.is_set(): return

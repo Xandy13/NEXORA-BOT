@@ -452,3 +452,18 @@ def test_stop_tenta_lock_deterministico(tmp_path):
     libera.set();t1.join(5);t2.join(5)
     assert parou.is_set() and not bot.running and not t1.is_alive() and not t2.is_alive()
     n=len(chamadas);bot.run();assert len(chamadas)==n
+
+def test_urls_e_timezone_invalidos(tmp_path,monkeypatch):
+    from app.engine.validators import validate
+    for u in ["javascript:alert(1)","data:text/html,x","http://exemplo.com","https://user:pass@exemplo.com","https://semhost"]:
+        assert validate(prod(url=u))
+    assert not validate(prod())
+    from app.config import load_config
+    import pytest
+    monkeypatch.setenv("TIMEZONE","Fuso/Invalido")
+    with pytest.raises(ValueError): load_config(str(tmp_path/"x.env"))
+def test_dry_nao_bloqueia_real(tmp_path,monkeypatch):
+    pub,r,pid=_pub(tmp_path,monkeypatch);pub.dry=True
+    assert pub.publish(pid,"oi")[0];pub.dry=False
+    with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=True,json=lambda:{"ok":True})): assert pub.publish(pid,"oi")[0]
+    with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=True,json=lambda:{"ok":True})): assert not pub.publish(pid,"oi")[0]
