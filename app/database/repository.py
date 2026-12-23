@@ -1,13 +1,20 @@
 import sqlite3, os, math, threading, weakref
 from datetime import datetime
 from zoneinfo import ZoneInfo
-_REG=weakref.WeakKeyDictionary()
+def _make_registry():
+    reg=weakref.WeakKeyDictionary();lock=threading.Lock()
+    def put(k,v):
+        with lock: reg[k]=v
+    def get(k):
+        with lock: return reg[k]
+    return put,get
+_REG_PUT,_REG_GET=_make_registry()
 class _LockedCursor:
     __slots__=("__weakref__",)
-    def __init__(self,cur,lock): _REG[self]=(cur,lock)
+    def __init__(self,cur,lock): _REG_PUT(self,(cur,lock))
     def __getattr__(self,name):
         if name=="connection": raise AttributeError("conexão original não exposta")
-        cur,lock=_REG[self]
+        cur,lock=_REG_GET(self)
         with lock:
             attr=getattr(cur,name)
             if callable(attr):
@@ -18,16 +25,16 @@ class _LockedCursor:
                 return wrapped
             return attr
     def __setattr__(self,name,value):
-        cur,lock=_REG[self]
+        cur,lock=_REG_GET(self)
         with lock: setattr(cur,name,value)
     def __iter__(self):
-        cur,lock=_REG[self]
+        cur,lock=_REG_GET(self)
         with lock: return iter(cur.fetchall())
 class _LockedConn:
     __slots__=("__weakref__",)
-    def __init__(self,conn,lock): _REG[self]=(conn,lock)
+    def __init__(self,conn,lock): _REG_PUT(self,(conn,lock))
     def __getattr__(self,name):
-        conn,lock=_REG[self]
+        conn,lock=_REG_GET(self)
         with lock:
             attr=getattr(conn,name)
             if callable(attr):
@@ -38,12 +45,12 @@ class _LockedConn:
                 return wrapped
             return attr
     def __setattr__(self,name,value):
-        conn,lock=_REG[self]
+        conn,lock=_REG_GET(self)
         with lock: setattr(conn,name,value)
     def __enter__(self):
-        conn,lock=_REG[self];lock.acquire();conn.__enter__();return self
+        conn,lock=_REG_GET(self);lock.acquire();conn.__enter__();return self
     def __exit__(self,*a):
-        conn,lock=_REG[self]
+        conn,lock=_REG_GET(self)
         try: return conn.__exit__(*a)
         finally: lock.release()
 class Repo:

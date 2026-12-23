@@ -533,3 +533,10 @@ def test_proxy_sem_dict(tmp_path):
     r=Repo(str(tmp_path/"t.db"));cur=r.db.execute("SELECT 1")
     assert not hasattr(r.db,"__dict__") and not hasattr(cur,"__dict__")
     assert cur.fetchone()[0]==1
+
+def test_dns_limites_totais():
+    from app.engine.validators import validate
+    h253=".".join(["a"*63,"b"*63,"c"*63,"d"*61]);assert len(h253)==253
+    assert not validate(prod(url=f"https://{h253}/x"))
+    assert validate(prod(url=f"https://{h253}e/x"))
+    assert validate(prod(url="https://-exemplo.com/x")) and validate(prod(url="https://exemplo-.com/x"))
