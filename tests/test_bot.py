@@ -482,7 +482,7 @@ def test_repo_mesma_instancia_threads(tmp_path):
         try:
             bar.wait(5);r.set_setting(f"k{i}",i);r.get_setting(f"k{i}");r.price_history(pid);r.stats();r.count_today()
         except Exception as e: erros.append(e)
-    ts=[threading.Thread(target=trabalho,args=(i,)) for i in range(4)]
+    ts=[threading.Thread(target=trabalho,args=(i,)) for i in range(8)]
     [t.start() for t in ts];[t.join(5) for t in ts]
     assert not erros and not any(t.is_alive() for t in ts)
 
@@ -611,3 +611,19 @@ def test_recover_stale_startup(tmp_path):
     rid=r.reserve(pid,"@c",5);assert rid
     assert r.recover_stale(minutes=0)==1
     assert r.db.execute("SELECT status FROM reservations").fetchone()[0]=="UNKNOWN"
+
+def test_limite_por_canal(tmp_path):
+    r=Repo(str(tmp_path/"t.db"))
+    pids=[r.add_product(prod(name=f"P{i}",affiliate_url=f"https://loja.exemplo.com/{i}")) for i in range(8)]
+    assert r.reserve(pids[0],"@a",1)
+    assert r.reserve(pids[1],"@a",1) is None
+    assert r.reserve(pids[2],"@b",1)
+    assert r.count_today()==2
+    assert r.count_today(channel="@a")==1
+    assert r.count_today(channel="@b")==1
+    import threading as th
+    res=[]
+    def w(i): res.append(r.reserve(pids[3+i],"@c",1))
+    ts=[th.Thread(target=w,args=(i,)) for i in range(5)]
+    [t.start() for t in ts];[t.join(5) for t in ts]
+    assert sum(1 for x in res if x)==1
