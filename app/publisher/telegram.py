@@ -22,6 +22,6 @@ class Publisher:
         except ValueError: self.repo.set_reservation(rid,"UNKNOWN");return False,"JSON inválido"
         if not isinstance(data,dict) or "ok" not in data: self.repo.set_reservation(rid,"UNKNOWN");return False,"resposta ambígua do Telegram (resultado incerto)"
         if data.get("ok") is False: self.repo.set_reservation(rid,"FAILED");return False,f"Telegram recusou: {data.get('description','rejeição confirmada')}"
-        if data.get("ok") is not True: self.repo.set_reservation(rid,"UNKNOWN");return False,"resposta ambígua do Telegram (resultado incerto)"
+        if data.get("ok") is not True or not r.ok: self.repo.set_reservation(rid,"UNKNOWN");return False,"resposta ambígua do Telegram (resultado incerto)"
         self.repo.set_reservation(rid,"SENT");self.repo.log_publication(pid,self.channel,False)
         return True,"publicado e confirmado pela API"

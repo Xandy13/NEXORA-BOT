@@ -167,3 +167,18 @@ def test_timezone_alternativo(tmp_path):
     now=datetime(2026,12,24,1,0,tzinfo=timezone.utc)  # 22h Fortaleza dia 23, 01h UTC dia 24
     assert r.reserve(pid,"@c",1,tz="UTC",now=now) is not None
     assert r.count_today(tz="UTC",now=now)==1 and r.count_today(now=now)==0
+
+def test_http_nao_ok_com_ok_true_unknown(tmp_path,monkeypatch):
+    for code in [400,500]:
+        pub,r,pid=_pub(tmp_path,monkeypatch)
+        with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=False,status_code=code,json=lambda:{"ok":True})):
+            assert not pub.publish(pid,"oi")[0]
+        assert r.db.execute("SELECT status FROM reservations").fetchone()[0]=="UNKNOWN" and r.count_today()==1
+        r.db.execute("DELETE FROM reservations");r.db.execute("DELETE FROM price_history");r.db.execute("DELETE FROM products");r.db.commit()
+def test_publisher_usa_timezone_config(tmp_path,monkeypatch):
+    from app.config import load_config
+    monkeypatch.setenv("TIMEZONE","UTC");monkeypatch.setenv("DRY_RUN","false");monkeypatch.setenv("TELEGRAM_BOT_TOKEN","t");monkeypatch.setenv("TELEGRAM_CHANNEL_ID","@c")
+    cfg=load_config(str(tmp_path/"x.env"));assert cfg.timezone=="UTC"
+    r=Repo(str(tmp_path/"t.db"));pid=r.add_product(prod());pub=Publisher(r,config=cfg)
+    with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=True,json=lambda:{"ok":True})): assert pub.publish(pid,"oi")[0]
+    assert r.count_today(tz="UTC")==1
