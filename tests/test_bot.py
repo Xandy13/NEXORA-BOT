@@ -497,13 +497,23 @@ def test_url_controle_e_rotulo():
     for u in ["https://exemplo.com/\tx","https://exemplo.com/\nx","https://exemplo.com/\rx","https://"+("a"*64)+".com/x"]:
         assert validate(prod(url=u)),repr(u)
     assert not validate(prod(url="https://"+("a"*63)+".com/x"))
-def test_lock_repo_deterministico(tmp_path):
+def test_lock_repo_deterministico(tmp_path,monkeypatch):
     import threading
-    r=Repo(str(tmp_path/"t.db"));pid=r.add_product(prod())
-    terminou=threading.Event()
-    r._lock.acquire()
-    t=threading.Thread(target=lambda:(r.stats(),terminou.set()));t.start()
-    assert not terminou.wait(0.3)
+    Real=threading.RLock;tentou=threading.Event()
+    class Instrumentado:
+        def __init__(self): self._real=Real()
+        def acquire(self,blocking=True,timeout=-1):
+            if threading.current_thread().name=="op" and not self._real.acquire(blocking=False):
+                tentou.set();return self._real.acquire()
+            return self._real.acquire(blocking,timeout) if blocking else self._real.acquire(blocking=False)
+        def release(self): self._real.release()
+        def __enter__(self): self.acquire();return self
+        def __exit__(self,*a): self.release()
+    monkeypatch.setattr(threading,"RLock",Instrumentado)
+    r=Repo(str(tmp_path/"t.db"));monkeypatch.setattr(threading,"RLock",Real)
+    terminou=threading.Event();r._lock.acquire()
+    t=threading.Thread(target=lambda:(r.stats(),terminou.set()),name="op");t.start()
+    assert tentou.wait(5) and not terminou.is_set()
     r._lock.release();t.join(5);assert terminou.is_set() and not t.is_alive()
 
 def test_cursor_protegido_e_controles(tmp_path):
