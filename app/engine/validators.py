@@ -3,7 +3,9 @@ from urllib.parse import urlparse
 import math
 def _url_ok(u):
     try:
-        x=urlparse(u);port=x.port;return x.scheme=="https" and bool(x.hostname) and "." in x.hostname and not x.username and not x.password and (port is None or 1<=port<=65535) and len(u)<=2048
+        x=urlparse(u);port=x.port
+        import re as _re
+        return x.scheme=="https" and bool(x.hostname) and bool(_re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+",x.hostname)) and not x.username and not x.password and (port is None or 1<=port<=65535) and len(u)<=2048 and " " not in u
     except Exception: return False
 def _aware(dt):
     if not isinstance(dt,datetime): return None
@@ -15,8 +17,9 @@ def validate(p):
     if p.previous_price is not None and (not math.isfinite(p.previous_price) or p.previous_price<=0): e.append("preço anterior inválido")
     if not p.available: e.append("indisponível")
     if p.previous_price is not None and p.previous_price<=p.price: e.append("preço anterior não comprovado como maior")
-    for u in [p.url,p.affiliate_url,p.image_url]:
-        if u and not _url_ok(u): e.append("URL inválida");break
+    for u in [p.url,p.affiliate_url]:
+        if not u or not _url_ok(u): e.append("URL inválida");break
+    if p.image_url is not None and not _url_ok(p.image_url): e.append("URL inválida")
     if not p.url or not (p.affiliate_url or "").strip(): e.append("URL inválida")
     upd=_aware(p.updated_at)
     if upd is None: e.append("data inválida")
