@@ -9,7 +9,7 @@ class Publisher:
     def publish(self,pid,text):
         if self.repo.paused: return False,"pausado"
         if self.dry:
-            ok=self.repo.log_publication(pid,self.channel or "dry-run",True)
+            ok=self.repo.log_publication(pid,self.channel or "dry-run",True,getattr(self.config,"timezone","America/Fortaleza") if self.config else "America/Fortaleza")
             return (True,"DRY RUN: simulado, nada enviado") if ok else (False,"duplicada")
         if not self.token or not self.channel: return False,"credenciais ausentes: publicação não realizada"
         rid=self.repo.reserve(pid,self.channel,self.daily_limit,getattr(self.config,"timezone","America/Fortaleza") if self.config else "America/Fortaleza")

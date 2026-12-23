@@ -4,21 +4,25 @@ class TelegramBot:
     def __init__(self,config,repo,session=requests):
         self.config=config;self.repo=repo;self.session=session;self.offset=None;self.running=False;self._stop=threading.Event()
     def api(self,method,**kw):
-        r=self.session.post(f"https://api.telegram.org/bot{self.config.telegram_token}/{method}",json=kw,timeout=35)
+        r=self.session.post(f"https://api.telegram.org/bot{self.config.telegram_token}/{method}",json=kw,timeout=10)
         data=r.json()
         if not isinstance(data,dict) or data.get("ok") is not True: raise RuntimeError("Telegram recusou")
         return data.get("result",[])
     def process(self,update):
-        self.offset=update.get("update_id",-1)+1
         msg=update.get("message") or {};text=(msg.get("text") or "").strip()
-        if not text.startswith("/"): return None
-        cmd=text.split()[0].split("@")[0]
-        reply=handle(cmd,self.repo,user_id=(msg.get("from") or {}).get("id"),config=self.config)
-        chat=(msg.get("chat") or {}).get("id")
-        if chat is not None: self.api("sendMessage",chat_id=chat,text=reply)
+        reply=None
+        if text.startswith("/"):
+            cmd=text.split()[0].split("@")[0]
+            reply=handle(cmd,self.repo,user_id=(msg.get("from") or {}).get("id"),config=self.config)
+            chat=(msg.get("chat") or {}).get("id")
+            if chat is not None: self.api("sendMessage",chat_id=chat,text=reply)
+        self.offset=update.get("update_id",-1)+1
         return reply
     def poll_once(self):
-        for u in self.api("getUpdates",offset=self.offset,timeout=30): self.process(u)
+        if not self.running and self._stop.is_set(): return
+        for u in self.api("getUpdates",offset=self.offset,timeout=5):
+            if self._stop.is_set(): break
+            self.process(u)
     def run(self):
         self.running=True;delay=1
         while self.running:

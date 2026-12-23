@@ -281,3 +281,23 @@ def test_unknown_json_ok_limite1(tmp_path,monkeypatch):
             assert not pub.publish(pid2,"oi")[0];assert m.call_count==0
         assert _status(r)=="UNKNOWN"
         assert r.db.execute("SELECT COUNT(*) FROM reservations WHERE status IN ('PENDING','SENT','UNKNOWN')").fetchone()[0]==1
+
+def test_offset_so_apos_sucesso(tmp_path):
+    from app.telegram_bot import TelegramBot
+    from types import SimpleNamespace
+    r=Repo(str(tmp_path/"t.db"));cfg=SimpleNamespace(telegram_token="t",admin_ids=set(),dry_run=True)
+    bot=TelegramBot(cfg,r)
+    bot.api=lambda *a,**k: (_ for _ in ()).throw(RuntimeError("falha"))
+    try: bot.process({"update_id":10,"message":{"text":"/ajuda","chat":{"id":1},"from":{"id":2}}})
+    except RuntimeError: pass
+    assert bot.offset is None
+    bot.api=lambda *a,**k: []
+    bot.process({"update_id":10,"message":{"text":"/ajuda","chat":{"id":1},"from":{"id":2}}});assert bot.offset==11
+    bot.process({"update_id":11});assert bot.offset==12
+def test_publicacao_dia_fuso(tmp_path):
+    from datetime import datetime,timezone
+    r=Repo(str(tmp_path/"t.db"));pid=r.add_product(prod())
+    noite=datetime(2026,12,24,2,30,tzinfo=timezone.utc)  # 23:30 Fortaleza dia 23
+    assert r.log_publication(pid,"@c",True,now=noite)
+    assert not r.log_publication(pid,"@c",True,now=noite)
+    assert r.log_publication(pid,"@c",True,now=datetime(2026,12,24,3,30,tzinfo=timezone.utc))
