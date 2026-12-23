@@ -475,3 +475,19 @@ def test_afiliado_obrigatorio_e_futuro():
     assert validate(prod(affiliate_url="https://exemplo.com:99999/x"))
     assert validate(prod(updated_at=datetime.now(timezone.utc)+timedelta(minutes=1)))
     assert validate(prod(name="x"*301))
+
+def test_image_url_e_hostname():
+    from app.engine.validators import validate
+    assert not validate(prod(image_url=None))
+    for u in ["","  ","http://exemplo.com/i.png","https://user@exemplo.com/i","https://exa mplo.com/i","https://exemplo!.com/i"]:
+        assert validate(prod(image_url=u)),u
+def test_repo_mesma_instancia_threads(tmp_path):
+    import threading
+    r=Repo(str(tmp_path/"t.db"));pid=r.add_product(prod());erros=[];bar=threading.Barrier(4)
+    def trabalho(i):
+        try:
+            bar.wait(5);r.set_setting(f"k{i}",i);r.get_setting(f"k{i}");r.price_history(pid);r.stats();r.count_today()
+        except Exception as e: erros.append(e)
+    ts=[threading.Thread(target=trabalho,args=(i,)) for i in range(4)]
+    [t.start() for t in ts];[t.join(5) for t in ts]
+    assert not erros and not any(t.is_alive() for t in ts)

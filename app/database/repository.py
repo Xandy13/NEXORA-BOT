@@ -2,6 +2,15 @@ import sqlite3, os, math, threading
 from datetime import datetime
 from zoneinfo import ZoneInfo
 class Repo:
+    def __getattribute__(self,name):
+        attr=object.__getattribute__(self,name)
+        if callable(attr) and not name.startswith("_") and name not in ("today","db","tz","paused"):
+            lock=object.__getattribute__(self,"_lock") if "_lock" in object.__getattribute__(self,"__dict__") else None
+            if lock:
+                def wrapped(*a,**k):
+                    with lock: return attr(*a,**k)
+                return wrapped
+        return attr
     def __init__(self,path="data/nexora.db",tz="America/Fortaleza"):
         self.tz=tz;self._lock=threading.RLock()
         d=os.path.dirname(os.path.abspath(path));os.makedirs(d,exist_ok=True)
