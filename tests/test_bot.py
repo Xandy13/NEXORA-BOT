@@ -388,7 +388,7 @@ def test_stop_espera_processamento(tmp_path):
     assert entrou.wait(5)
     t2=threading.Thread(target=lambda:(bot.stop(),parou.set()),name="stop-thread");t2.start()
     assert tentou.wait(5) and not parou.is_set()
-    libera.set();t1.join(5);t2.join(5);assert parou.is_set() and not t1.is_alive()
+    libera.set();t1.join(5);t2.join(5);assert parou.is_set() and not t1.is_alive() and not t2.is_alive()
     assert bot.process({"update_id":2,"message":{"text":"/pausar","chat":{"id":1},"from":{"id":2}}}) is None and not r.paused
 
 def test_run_stop_simultaneos(tmp_path):
