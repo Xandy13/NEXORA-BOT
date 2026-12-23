@@ -514,3 +514,10 @@ def test_cursor_protegido_e_controles(tmp_path):
         assert validate(prod(url="https://exemplo.com/"+chr(i)+"x")),i
     assert not validate(prod(url="https://"+("a"*63)+".com/x"))
     assert validate(prod(url="https://"+("a"*64)+".com/x"))
+
+def test_cursor_sem_vazamento(tmp_path):
+    import pytest
+    r=Repo(str(tmp_path/"t.db"));cur=r.db.execute("SELECT 1")
+    with pytest.raises(AttributeError): cur.connection
+    with pytest.raises(AttributeError): cur._c=1
+    assert cur.fetchall()
