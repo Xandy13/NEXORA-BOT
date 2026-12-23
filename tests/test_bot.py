@@ -122,7 +122,7 @@ def test_concorrencia_real_threads(tmp_path):
                 repo=Repo(path);barrier.wait();results.append(repo.reserve(pid,"@c",1))
             except Exception as e: results.append(e)
         ts=[threading.Thread(target=go,args=(p,)) for p in pids]
-        [t.start() for t in ts];[t.join() for t in ts]
+        [t.start() for t in ts];[t.join(timeout=10) for t in ts];assert not any(t.is_alive() for t in ts)
         assert len(results)==2 and not any(isinstance(x,Exception) for x in results) and sum(x is not None for x in results)==1 and r.count_today()==1
 def test_failed_libera_unknown_ocupa(tmp_path):
     r=Repo(str(tmp_path/"t.db"));pid=r.add_product(prod())
@@ -154,3 +154,16 @@ def test_reserva_virada_dia(tmp_path):
     antes=datetime(2026,12,24,2,30,tzinfo=timezone.utc);depois=datetime(2026,12,24,3,30,tzinfo=timezone.utc)
     assert r.reserve(pid,"@c",1,now=antes) is not None and r.count_today(now=antes)==1 and r.count_today(now=depois)==0
     assert r.reserve(pid,"@c",1,now=depois) is not None and r.count_today(now=depois)==1
+
+def test_http_ambiguo_unknown(tmp_path,monkeypatch):
+    for resp in [Mock(ok=False,status_code=500,json=lambda:{"foo":1}),Mock(ok=False,status_code=400,json=lambda:[]),Mock(ok=True,json=lambda:{})]:
+        pub,r,pid=_pub(tmp_path,monkeypatch)
+        with patch("app.publisher.telegram.requests.post",return_value=resp): assert not pub.publish(pid,"oi")[0]
+        assert r.db.execute("SELECT status FROM reservations").fetchone()[0]=="UNKNOWN"
+        r.db.execute("DELETE FROM reservations");r.db.execute("DELETE FROM price_history");r.db.execute("DELETE FROM products");r.db.commit()
+def test_timezone_alternativo(tmp_path):
+    from datetime import datetime,timezone
+    r=Repo(str(tmp_path/"t.db"));pid=r.add_product(prod())
+    now=datetime(2026,12,24,1,0,tzinfo=timezone.utc)  # 22h Fortaleza dia 23, 01h UTC dia 24
+    assert r.reserve(pid,"@c",1,tz="UTC",now=now) is not None
+    assert r.count_today(tz="UTC",now=now)==1 and r.count_today(now=now)==0
