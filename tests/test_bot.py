@@ -631,3 +631,28 @@ def test_limite_por_canal(tmp_path):
     assert not any(t.is_alive() for t in ts)
     assert erros==[]
     assert len(res)==5 and sum(1 for x in res if x)==1
+
+def test_oferta_manual(tmp_path):
+    from types import SimpleNamespace
+    from app.admin.commands import handle, oferta_step
+    r=Repo(str(tmp_path/"t.db"));cfg=SimpleNamespace(admin_ids={"2"},dry_run=True,channel_id="@c",telegram_token=None,daily_limit=5,timezone="America/Fortaleza")
+    assert "sem permissão" in handle("/oferta",r,user_id=9,config=cfg)
+    assert "Título" in handle("/oferta",r,user_id=2,config=cfg)
+    for v in ["Fone X","desc","abc"]:
+        out=oferta_step(v,r,user_id=2,config=cfg)
+    assert "preço inválido" in out
+    for v in ["199,90","299,90","-","eletronicos","-","https://meli.la/abc123"]:
+        out=oferta_step(v,r,user_id=2,config=cfg)
+    assert "cadastrada" in out and "https://meli.la/abc123" in out and "DRY RUN" in out
+    # duplicada
+    handle("/oferta",r,user_id=2,config=cfg)
+    for v in ["Fone X","-","199,90","-","-","eletronicos","-","https://meli.la/abc123"]:
+        out=oferta_step(v,r,user_id=2,config=cfg)
+    assert "duplicada" in out
+    # cancelamento e link inválido
+    handle("/oferta",r,user_id=2,config=cfg)
+    assert "cancelado" in oferta_step("/cancelar",r,user_id=2,config=cfg)
+    handle("/oferta",r,user_id=2,config=cfg)
+    for v in ["Y","-","10,00","-","-","cat","-","http://inseguro.com/x"]:
+        out=oferta_step(v,r,user_id=2,config=cfg)
+    assert "recusada" in out
