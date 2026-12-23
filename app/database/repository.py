@@ -2,7 +2,8 @@ import sqlite3, os, math
 from datetime import datetime
 from zoneinfo import ZoneInfo
 class Repo:
-    def __init__(self,path="data/nexora.db"):
+    def __init__(self,path="data/nexora.db",tz="America/Fortaleza"):
+        self.tz=tz
         d=os.path.dirname(os.path.abspath(path));os.makedirs(d,exist_ok=True)
         self.db=sqlite3.connect(path,timeout=10);self.db.row_factory=sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON");self.db.execute("PRAGMA journal_mode=WAL")
@@ -22,10 +23,15 @@ class Repo:
         cols=[r[1] for r in self.db.execute("PRAGMA table_info(publications)")]
         if "day" not in cols:
             self.db.execute("ALTER TABLE publications ADD COLUMN day TEXT")
-            self.db.execute("UPDATE publications SET day=date(sent_at) WHERE day IS NULL")
-        self.db.execute("DROP INDEX IF EXISTS ux_pub")
+            from datetime import timezone as _tz
+            for rid,ts in self.db.execute("SELECT id,sent_at FROM publications WHERE day IS NULL").fetchall():
+                try: dia=datetime.fromisoformat(ts).replace(tzinfo=_tz.utc).astimezone(ZoneInfo(self.tz)).date().isoformat()
+                except Exception: dia=(ts or "")[:10]
+                self.db.execute("UPDATE publications SET day=? WHERE id=?",(dia,rid))
         try: self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_pub_day ON publications(product_id,channel,day)")
-        except Exception as e: raise RuntimeError(f"conflito na migração de publicações, histórico preservado: {e}")
+        except Exception as e:
+            self.db.rollback();raise RuntimeError(f"conflito na migração de publicações, histórico e proteção antiga preservados: {e}")
+        self.db.execute("DROP INDEX IF EXISTS ux_pub")
         self.db.commit()
     def add_product(self,p):
         try:

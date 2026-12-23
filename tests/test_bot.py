@@ -312,3 +312,13 @@ def test_migracao_idempotente(tmp_path):
     r2=Repo(db);assert r2.stats()["publications"]==1
     idx=[x[1] for x in r2.db.execute("PRAGMA index_list(publications)")]
     assert "ux_pub_day" in idx and "ux_pub" not in idx
+
+def test_migracao_converte_fuso(tmp_path):
+    import sqlite3
+    db=str(tmp_path/"legado.db");c=sqlite3.connect(db)
+    c.executescript("CREATE TABLE publications(id INTEGER PRIMARY KEY,product_id INTEGER,channel TEXT,dry_run INTEGER,sent_at TEXT);CREATE UNIQUE INDEX ux_pub ON publications(product_id,channel,date(sent_at));INSERT INTO publications VALUES(1,1,'@c',1,'2026-12-24 02:30:00')")
+    c.commit();c.close()
+    r=Repo(db)
+    assert r.db.execute("SELECT day FROM publications").fetchone()[0]=="2026-12-23"
+    idx=[x[1] for x in r.db.execute("PRAGMA index_list(publications)")]
+    assert "ux_pub_day" in idx and "ux_pub" not in idx
