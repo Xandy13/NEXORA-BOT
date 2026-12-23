@@ -1,9 +1,9 @@
-import sqlite3, os, math
+import sqlite3, os, math, threading
 from datetime import datetime
 from zoneinfo import ZoneInfo
 class Repo:
     def __init__(self,path="data/nexora.db",tz="America/Fortaleza"):
-        self.tz=tz
+        self.tz=tz;self._lock=threading.RLock()
         d=os.path.dirname(os.path.abspath(path));os.makedirs(d,exist_ok=True)
         self.db=sqlite3.connect(path,timeout=10,check_same_thread=False);self.db.row_factory=sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON");self.db.execute("PRAGMA journal_mode=WAL")
@@ -80,7 +80,9 @@ class Repo:
     def set_paused(self,v): self.set_setting("paused","true" if v else "false")
 
     def today(self,tz="America/Fortaleza",now=None): return (now or datetime.now(ZoneInfo(tz))).astimezone(ZoneInfo(tz)).date().isoformat()
-    def reserve(self,pid,channel,limit,tz="America/Fortaleza",now=None):
+    def reserve(self,*a,**k):
+        with self._lock: return self._reserve_locked(*a,**k)
+    def _reserve_locked(self,pid,channel,limit,tz="America/Fortaleza",now=None):
         day=self.today(tz,now=now);c=self.db
         c.execute("BEGIN IMMEDIATE")
         try:

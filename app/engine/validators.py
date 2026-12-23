@@ -3,24 +3,24 @@ from urllib.parse import urlparse
 import math
 def _url_ok(u):
     try:
-        x=urlparse(u);return x.scheme=="https" and bool(x.hostname) and "." in x.hostname and not x.username and not x.password
+        x=urlparse(u);port=x.port;return x.scheme=="https" and bool(x.hostname) and "." in x.hostname and not x.username and not x.password and (port is None or 1<=port<=65535) and len(u)<=2048
     except Exception: return False
 def _aware(dt):
     if not isinstance(dt,datetime): return None
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 def validate(p):
     e=[]
-    if not p.name.strip() or not p.store.strip() or len(p.name)>300 or len(p.description)>2000: e.append("dados incompletos")
+    if not p.name.strip() or not p.store.strip() or len(p.name)>300 or len(p.description)>2000 or len(p.store)>200 or len(p.category)>100 or len(p.coupon or "")>100: e.append("dados incompletos")
     if p.price is None or not math.isfinite(p.price) or p.price<=0: e.append("preço inválido")
     if p.previous_price is not None and (not math.isfinite(p.previous_price) or p.previous_price<=0): e.append("preço anterior inválido")
     if not p.available: e.append("indisponível")
     if p.previous_price is not None and p.previous_price<=p.price: e.append("preço anterior não comprovado como maior")
     for u in [p.url,p.affiliate_url,p.image_url]:
         if u and not _url_ok(u): e.append("URL inválida");break
-    if not p.url: e.append("URL inválida")
+    if not p.url or not (p.affiliate_url or "").strip(): e.append("URL inválida")
     upd=_aware(p.updated_at)
     if upd is None: e.append("data inválida")
-    elif upd>datetime.now(timezone.utc)+timedelta(minutes=5): e.append("data futura inválida")
+    elif upd>datetime.now(timezone.utc): e.append("data futura inválida")
     elif datetime.now(timezone.utc)-upd>timedelta(hours=24): e.append("preço desatualizado (não verificado externamente)")
     if p.coupon:
         exp=_aware(p.coupon_expires) if p.coupon_expires else None

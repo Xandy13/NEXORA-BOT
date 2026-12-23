@@ -467,3 +467,11 @@ def test_dry_nao_bloqueia_real(tmp_path,monkeypatch):
     assert pub.publish(pid,"oi")[0];pub.dry=False
     with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=True,json=lambda:{"ok":True})): assert pub.publish(pid,"oi")[0]
     with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=True,json=lambda:{"ok":True})): assert not pub.publish(pid,"oi")[0]
+
+def test_afiliado_obrigatorio_e_futuro():
+    from app.engine.validators import validate
+    from datetime import datetime,timezone,timedelta
+    assert validate(prod(affiliate_url="")) and validate(prod(affiliate_url="  "))
+    assert validate(prod(affiliate_url="https://exemplo.com:99999/x"))
+    assert validate(prod(updated_at=datetime.now(timezone.utc)+timedelta(minutes=1)))
+    assert validate(prod(name="x"*301))
