@@ -16,7 +16,8 @@ class Repo:
         CREATE TABLE IF NOT EXISTS marketplaces(name TEXT PRIMARY KEY,enabled INTEGER);
         CREATE TABLE IF NOT EXISTS offers(id INTEGER PRIMARY KEY,product_id INTEGER UNIQUE REFERENCES products(id),score REAL,valid INTEGER);
         CREATE UNIQUE INDEX IF NOT EXISTS ux_pub ON publications(product_id,channel,date(sent_at));
-        CREATE TABLE IF NOT EXISTS reservations(id INTEGER PRIMARY KEY,product_id INTEGER REFERENCES products(id),channel TEXT,day TEXT,status TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(product_id,channel,day));
+        CREATE TABLE IF NOT EXISTS reservations(id INTEGER PRIMARY KEY,product_id INTEGER REFERENCES products(id),channel TEXT,day TEXT,status TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_res_active ON reservations(product_id,channel,day) WHERE status IN ('PENDING','SENT','UNKNOWN');
         """)
     def add_product(self,p):
         try:
@@ -39,8 +40,8 @@ class Repo:
         with self.db: self.db.execute("INSERT INTO offers(product_id,score,valid) VALUES(?,?,?) ON CONFLICT(product_id) DO UPDATE SET score=excluded.score,valid=excluded.valid",(pid,score,int(valid)))
     def get_offer(self,pid):
         r=self.db.execute("SELECT * FROM offers WHERE product_id=?",(pid,)).fetchone();return dict(r) if r else None
-    def count_today(self):
-        return self.db.execute("SELECT COUNT(*) FROM publications WHERE date(sent_at)=date('now') AND dry_run=0").fetchone()[0]
+    def count_today(self,tz='America/Fortaleza'):
+        return self.db.execute("SELECT COUNT(*) FROM reservations WHERE day=? AND status IN ('PENDING','SENT','UNKNOWN')",(self.today(tz),)).fetchone()[0]
     def log_publication(self,pid,channel,dry):
         try:
             with self.db: self.db.execute("INSERT INTO publications(product_id,channel,dry_run) VALUES(?,?,?)",(pid,channel,int(dry)))
@@ -56,13 +57,15 @@ class Repo:
     def paused(self): return self.get_setting("paused","false")=="true"
     def set_paused(self,v): self.set_setting("paused","true" if v else "false")
 
-    def today(self,tz="America/Fortaleza"): return datetime.now(ZoneInfo(tz)).date().isoformat()
+    def today(self,tz="America/Fortaleza",now=None): return (now or datetime.now(ZoneInfo(tz))).astimezone(ZoneInfo(tz)).date().isoformat()
     def reserve(self,pid,channel,limit,tz="America/Fortaleza"):
         day=self.today(tz);c=self.db
         c.execute("BEGIN IMMEDIATE")
         try:
             n=c.execute("SELECT COUNT(*) FROM reservations WHERE day=? AND status IN ('PENDING','SENT','UNKNOWN')",(day,)).fetchone()[0]
             if n>=limit: c.execute("ROLLBACK");return None
+            cur=c.execute("UPDATE reservations SET status='PENDING' WHERE product_id=? AND channel=? AND day=? AND status='FAILED'",(pid,channel,day))
+            if cur.rowcount: rid=c.execute("SELECT id FROM reservations WHERE product_id=? AND channel=? AND day=?",(pid,channel,day)).fetchone()[0];c.execute("COMMIT");return rid
             cur=c.execute("INSERT OR IGNORE INTO reservations(product_id,channel,day,status) VALUES(?,?,?,'PENDING')",(pid,channel,day))
             if cur.rowcount==0: c.execute("ROLLBACK");return None
             rid=cur.lastrowid;c.execute("COMMIT");return rid

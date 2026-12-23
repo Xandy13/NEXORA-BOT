@@ -1,8 +1,8 @@
-import time, requests
+import time, requests, threading
 from .admin.commands import handle
 class TelegramBot:
     def __init__(self,config,repo,session=requests):
-        self.config=config;self.repo=repo;self.session=session;self.offset=None;self.running=False
+        self.config=config;self.repo=repo;self.session=session;self.offset=None;self.running=False;self._stop=threading.Event()
     def api(self,method,**kw):
         r=self.session.post(f"https://api.telegram.org/bot{self.config.telegram_token}/{method}",json=kw,timeout=35)
         data=r.json()
@@ -23,5 +23,5 @@ class TelegramBot:
         self.running=True;delay=1
         while self.running:
             try: self.poll_once();delay=1
-            except Exception: time.sleep(delay);delay=min(delay*2,60)
-    def stop(self): self.running=False
+            except Exception: self._stop.wait(delay);delay=min(delay*2,60)
+    def stop(self): self.running=False;self._stop.set()

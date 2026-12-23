@@ -108,3 +108,28 @@ def test_fuso_fortaleza(tmp_path):
     from datetime import datetime
     from zoneinfo import ZoneInfo
     r=Repo(str(tmp_path/"t.db"));assert r.today()==datetime.now(ZoneInfo("America/Fortaleza")).date().isoformat()
+
+def test_concorrencia_real_threads(tmp_path):
+    import threading
+    path=str(tmp_path/"t.db");r=Repo(path)
+    pids=[r.add_product(prod(url=f"https://exemplo.com/{i}",affiliate_url=f"https://exemplo.com/a{i}")) for i in range(2)]
+    for _ in range(5):
+        # limpa reservas entre rodadas
+        r.db.execute("DELETE FROM reservations");r.db.commit()
+        results=[];barrier=threading.Barrier(2)
+        def go(pid):
+            repo=Repo(path);barrier.wait();results.append(repo.reserve(pid,"@c",1))
+        ts=[threading.Thread(target=go,args=(p,)) for p in pids]
+        [t.start() for t in ts];[t.join() for t in ts]
+        assert sum(x is not None for x in results)==1
+def test_failed_libera_unknown_ocupa(tmp_path):
+    r=Repo(str(tmp_path/"t.db"));pid=r.add_product(prod())
+    rid=r.reserve(pid,"@c",1);r.set_reservation(rid,"FAILED")
+    assert r.count_today()==0 and r.reserve(pid,"@c",1) is not None
+    r.set_reservation(rid,"UNKNOWN");assert r.count_today()==1
+def test_fuso_virada(tmp_path):
+    from datetime import datetime,timezone
+    r=Repo(str(tmp_path/"t.db"))
+    # 02:30 UTC = 23:30 do dia anterior em Fortaleza
+    assert r.today(now=datetime(2026,12,24,2,30,tzinfo=timezone.utc))=="2026-12-23"
+    assert r.today(now=datetime(2026,12,24,3,30,tzinfo=timezone.utc))=="2026-12-24"
