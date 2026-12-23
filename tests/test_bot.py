@@ -251,3 +251,30 @@ def test_unknown_limite1_bloqueia_outro(tmp_path,monkeypatch):
     with patch("app.publisher.telegram.requests.post") as m:
         assert not pub.publish(pid2,"oi")[0];assert m.call_count==0
     assert _status(r)=="UNKNOWN"
+
+def _resp_json_ruim():
+    return Mock(ok=True,json=Mock(side_effect=RuntimeError("json")))
+def _resp_ok_ruim():
+    class R:
+        @property
+        def ok(self): raise RuntimeError("ok")
+        def json(self): return {"ok":True}
+    return R()
+def test_unknown_json_e_ok_bloqueia(tmp_path,monkeypatch):
+    for fabrica in [_resp_json_ruim,_resp_ok_ruim]:
+        pub,r,pid=_pub(tmp_path,monkeypatch);pub.daily_limit=5
+        with patch("app.publisher.telegram.requests.post",return_value=fabrica()) as m:
+            assert not pub.publish(pid,"oi")[0]
+            assert not pub.publish(pid,"oi")[0];assert m.call_count==1
+        assert _status(r)=="UNKNOWN" and r.count_today()==1
+        assert r.db.execute("SELECT COUNT(*) FROM reservations WHERE status IN ('PENDING','SENT','UNKNOWN')").fetchone()[0]==1
+        _clean(r)
+def test_unknown_json_ok_limite1(tmp_path,monkeypatch):
+    for fabrica in [_resp_json_ruim,_resp_ok_ruim]:
+        pub,r,pid=_pub(tmp_path,monkeypatch);pub.daily_limit=1
+        pid2=r.add_product(prod(url="https://exemplo.com/w",affiliate_url="https://exemplo.com/aw"))
+        with patch("app.publisher.telegram.requests.post",return_value=fabrica()): pub.publish(pid,"oi")
+        with patch("app.publisher.telegram.requests.post") as m:
+            assert not pub.publish(pid2,"oi")[0];assert m.call_count==0
+        assert _status(r)=="UNKNOWN" and r.count_today()==1
+        _clean(r)
