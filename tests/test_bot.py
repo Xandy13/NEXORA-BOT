@@ -505,3 +505,12 @@ def test_lock_repo_deterministico(tmp_path):
     t=threading.Thread(target=lambda:(r.stats(),terminou.set()));t.start()
     assert not terminou.wait(0.3)
     r._lock.release();t.join(5);assert terminou.is_set() and not t.is_alive()
+
+def test_cursor_protegido_e_controles(tmp_path):
+    from app.engine.validators import validate
+    r=Repo(str(tmp_path/"t.db"));cur=r.db.execute("SELECT 1")
+    assert type(cur).__name__=="_LockedCursor" and cur.fetchone()[0]==1
+    for i in list(range(32))+[127]:
+        assert validate(prod(url="https://exemplo.com/"+chr(i)+"x")),i
+    assert not validate(prod(url="https://"+("a"*63)+".com/x"))
+    assert validate(prod(url="https://"+("a"*64)+".com/x"))

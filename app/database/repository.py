@@ -1,13 +1,28 @@
 import sqlite3, os, math, threading
 from datetime import datetime
 from zoneinfo import ZoneInfo
+class _LockedCursor:
+    def __init__(self,cur,lock): object.__setattr__(self,"_c",cur);object.__setattr__(self,"_l",lock)
+    def __getattr__(self,name):
+        attr=getattr(object.__getattribute__(self,"_c"),name)
+        if callable(attr):
+            def wrapped(*a,**k):
+                with object.__getattribute__(self,"_l"):
+                    r=attr(*a,**k)
+                    return _LockedCursor(r,object.__getattribute__(self,"_l")) if hasattr(r,"fetchone") else r
+            return wrapped
+        return attr
+    def __iter__(self):
+        with object.__getattribute__(self,"_l"): return iter(object.__getattribute__(self,"_c").fetchall())
 class _LockedConn:
     def __init__(self,conn,lock): object.__setattr__(self,"_c",conn);object.__setattr__(self,"_l",lock)
     def __getattr__(self,name):
         attr=getattr(object.__getattribute__(self,"_c"),name)
         if callable(attr):
             def wrapped(*a,**k):
-                with object.__getattribute__(self,"_l"): return attr(*a,**k)
+                with object.__getattribute__(self,"_l"):
+                    r=attr(*a,**k)
+                    return _LockedCursor(r,object.__getattribute__(self,"_l")) if hasattr(r,"fetchone") else r
             return wrapped
         return attr
     def __setattr__(self,name,value): setattr(object.__getattribute__(self,"_c"),name,value)
