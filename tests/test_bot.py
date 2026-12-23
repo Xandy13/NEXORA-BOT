@@ -357,7 +357,7 @@ def test_conflito_indice_rollback_recuperacao(tmp_path):
     db=str(tmp_path/"legado.db");c=sqlite3.connect(db)
     # dois registros dias UTC diferentes, mesmo dia Fortaleza apos conversao
     c.executescript("CREATE TABLE publications(id INTEGER PRIMARY KEY,product_id INTEGER,channel TEXT,dry_run INTEGER,sent_at TEXT);CREATE UNIQUE INDEX ux_pub ON publications(product_id,channel,date(sent_at));INSERT INTO publications VALUES(1,1,'@c',1,'2026-12-23 12:00:00'),(2,1,'@c',1,'2026-12-24 02:30:00')");c.commit();c.close()
-    with pytest.raises(Exception): Repo(db)
+    with pytest.raises(sqlite3.IntegrityError): Repo(db)
     c=sqlite3.connect(db)
     assert "day" not in [r[1] for r in c.execute("PRAGMA table_info(publications)")]
     assert "ux_pub" in [r[1] for r in c.execute("PRAGMA index_list(publications)")]
@@ -380,3 +380,18 @@ def test_stop_espera_processamento(tmp_path):
     assert not parou.wait(0.3)
     libera.set();t1.join(5);t2.join(5);assert parou.is_set() and not t1.is_alive()
     assert bot.process({"update_id":2,"message":{"text":"/pausar","chat":{"id":1},"from":{"id":2}}}) is None and not r.paused
+
+def test_run_stop_simultaneos(tmp_path):
+    import threading
+    from app.telegram_bot import TelegramBot
+    from types import SimpleNamespace
+    r=Repo(str(tmp_path/"t.db"));bot=TelegramBot(SimpleNamespace(telegram_token="t",admin_ids=set(),dry_run=True),r)
+    chamadas=[];barreira=threading.Barrier(2)
+    def api(*a,**k): chamadas.append(a);return []
+    bot.api=api
+    def rodar(): barreira.wait(5);bot.run()
+    def parar(): barreira.wait(5);bot.stop();bot.stop()
+    ts=[threading.Thread(target=rodar),threading.Thread(target=parar)]
+    [t.start() for t in ts];[t.join(5) for t in ts]
+    assert not any(t.is_alive() for t in ts) and not bot.running
+    n=len(chamadas);bot.run();assert len(chamadas)==n
