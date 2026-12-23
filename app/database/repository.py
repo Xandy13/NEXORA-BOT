@@ -1,6 +1,21 @@
 import sqlite3, os, math, threading
 from datetime import datetime
 from zoneinfo import ZoneInfo
+class _LockedConn:
+    def __init__(self,conn,lock): object.__setattr__(self,"_c",conn);object.__setattr__(self,"_l",lock)
+    def __getattr__(self,name):
+        attr=getattr(object.__getattribute__(self,"_c"),name)
+        if callable(attr):
+            def wrapped(*a,**k):
+                with object.__getattribute__(self,"_l"): return attr(*a,**k)
+            return wrapped
+        return attr
+    def __setattr__(self,name,value): setattr(object.__getattribute__(self,"_c"),name,value)
+    def __enter__(self):
+        object.__getattribute__(self,"_l").acquire();object.__getattribute__(self,"_c").__enter__();return self
+    def __exit__(self,*a):
+        try: return object.__getattribute__(self,"_c").__exit__(*a)
+        finally: object.__getattribute__(self,"_l").release()
 class Repo:
     def __getattribute__(self,name):
         attr=object.__getattribute__(self,name)
@@ -14,7 +29,7 @@ class Repo:
     def __init__(self,path="data/nexora.db",tz="America/Fortaleza"):
         self.tz=tz;self._lock=threading.RLock()
         d=os.path.dirname(os.path.abspath(path));os.makedirs(d,exist_ok=True)
-        self.db=sqlite3.connect(path,timeout=10,check_same_thread=False);self.db.row_factory=sqlite3.Row
+        self._conn=sqlite3.connect(path,timeout=10,check_same_thread=False);self._conn.row_factory=sqlite3.Row;self.db=_LockedConn(self._conn,self._lock)
         self.db.execute("PRAGMA foreign_keys=ON");self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY,dedup_key TEXT UNIQUE NOT NULL,name TEXT,store TEXT,category TEXT,price REAL,url TEXT,affiliate_url TEXT,data TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);

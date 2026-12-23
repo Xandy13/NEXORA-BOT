@@ -491,3 +491,17 @@ def test_repo_mesma_instancia_threads(tmp_path):
     ts=[threading.Thread(target=trabalho,args=(i,)) for i in range(4)]
     [t.start() for t in ts];[t.join(5) for t in ts]
     assert not erros and not any(t.is_alive() for t in ts)
+
+def test_url_controle_e_rotulo():
+    from app.engine.validators import validate
+    for u in ["https://exemplo.com/\tx","https://exemplo.com/\nx","https://exemplo.com/\rx","https://"+("a"*64)+".com/x"]:
+        assert validate(prod(url=u)),repr(u)
+    assert not validate(prod(url="https://"+("a"*63)+".com/x"))
+def test_lock_repo_deterministico(tmp_path):
+    import threading
+    r=Repo(str(tmp_path/"t.db"));pid=r.add_product(prod())
+    terminou=threading.Event()
+    r._lock.acquire()
+    t=threading.Thread(target=lambda:(r.stats(),terminou.set()));t.start()
+    assert not terminou.wait(0.3)
+    r._lock.release();t.join(5);assert terminou.is_set() and not t.is_alive()
