@@ -540,3 +540,8 @@ def test_dns_limites_totais():
     assert not validate(prod(url=f"https://{h253}/x"))
     assert validate(prod(url=f"https://{h253}e/x"))
     assert validate(prod(url="https://-exemplo.com/x")) and validate(prod(url="https://exemplo-.com/x"))
+
+def test_sem_acesso_global_registro(tmp_path):
+    import app.database.repository as repo_mod
+    assert not hasattr(repo_mod,"_REG") and not hasattr(repo_mod,"_REG_GET") and not hasattr(repo_mod,"_REG_PUT")
+    r=Repo(str(tmp_path/"t.db"));assert r.db.execute("SELECT 1").fetchone()[0]==1
