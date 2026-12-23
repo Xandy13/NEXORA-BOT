@@ -332,3 +332,22 @@ def test_timestamp_offset_e_invalido(tmp_path):
     db=str(tmp_path/"b.db");c=sqlite3.connect(db)
     c.executescript("CREATE TABLE publications(id INTEGER PRIMARY KEY,product_id INTEGER,channel TEXT,dry_run INTEGER,sent_at TEXT);INSERT INTO publications VALUES(1,1,'@c',1,'lixo')");c.commit();c.close()
     with pytest.raises(RuntimeError): Repo(db)
+
+def test_rollback_timestamp_invalido(tmp_path):
+    import sqlite3,pytest
+    db=str(tmp_path/"legado.db");c=sqlite3.connect(db)
+    c.executescript("CREATE TABLE publications(id INTEGER PRIMARY KEY,product_id INTEGER,channel TEXT,dry_run INTEGER,sent_at TEXT);CREATE UNIQUE INDEX ux_pub ON publications(product_id,channel,date(sent_at));INSERT INTO publications VALUES(1,1,'@c',1,'lixo')");c.commit();c.close()
+    with pytest.raises(RuntimeError): Repo(db)
+    c=sqlite3.connect(db)
+    assert "day" not in [r[1] for r in c.execute("PRAGMA table_info(publications)")]
+    assert "ux_pub" in [r[1] for r in c.execute("PRAGMA index_list(publications)")]
+    assert c.execute("SELECT COUNT(*) FROM publications").fetchone()[0]==1
+    c.execute("UPDATE publications SET sent_at='2026-12-24 02:30:00'");c.commit();c.close()
+    assert Repo(db).db.execute("SELECT day FROM publications").fetchone()[0]=="2026-12-23"
+def test_process_apos_stop(tmp_path):
+    from app.telegram_bot import TelegramBot
+    from types import SimpleNamespace
+    r=Repo(str(tmp_path/"t.db"));bot=TelegramBot(SimpleNamespace(telegram_token="t",admin_ids={"2"},dry_run=True),r)
+    bot.stop()
+    assert bot.process({"update_id":5,"message":{"text":"/pausar","chat":{"id":1},"from":{"id":2}}}) is None
+    assert not r.paused and bot.offset is None
