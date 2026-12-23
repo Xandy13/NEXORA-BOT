@@ -1,10 +1,72 @@
-import sqlite3, os, math
+import sqlite3, os, math, threading, weakref
 from datetime import datetime
 from zoneinfo import ZoneInfo
+def _make_proxies():
+    reg=weakref.WeakKeyDictionary();rlock=threading.Lock()
+    def put(k,v):
+        with rlock: reg[k]=v
+    def get(k):
+        with rlock: return reg[k]
+    class _LockedCursor:
+        __slots__=("__weakref__",)
+        def __init__(self,cur,lock): put(self,(cur,lock))
+        def __getattr__(self,name):
+            if name=="connection": raise AttributeError("conexão original não exposta")
+            cur,lock=get(self)
+            with lock:
+                attr=getattr(cur,name)
+                if callable(attr):
+                    def wrapped(*a,**k):
+                        with lock:
+                            r=attr(*a,**k)
+                            return _LockedCursor(r,lock) if hasattr(r,"fetchone") else r
+                    return wrapped
+                return attr
+        def __setattr__(self,name,value):
+            cur,lock=get(self)
+            with lock: setattr(cur,name,value)
+        def __iter__(self):
+            cur,lock=get(self)
+            with lock: return iter(cur.fetchall())
+    class _LockedConn:
+        __slots__=("__weakref__",)
+        def __init__(self,conn,lock): put(self,(conn,lock))
+        def __getattr__(self,name):
+            conn,lock=get(self)
+            with lock:
+                attr=getattr(conn,name)
+                if callable(attr):
+                    def wrapped(*a,**k):
+                        with lock:
+                            r=attr(*a,**k)
+                            return _LockedCursor(r,lock) if hasattr(r,"fetchone") else r
+                    return wrapped
+                return attr
+        def __setattr__(self,name,value):
+            conn,lock=get(self)
+            with lock: setattr(conn,name,value)
+        def __enter__(self):
+            conn,lock=get(self);lock.acquire();conn.__enter__();return self
+        def __exit__(self,*a):
+            conn,lock=get(self)
+            try: return conn.__exit__(*a)
+            finally: lock.release()
+    return _LockedCursor,_LockedConn
+_LockedCursor,_LockedConn=_make_proxies()
 class Repo:
-    def __init__(self,path="data/nexora.db"):
+    def __getattribute__(self,name):
+        attr=object.__getattribute__(self,name)
+        if callable(attr) and not name.startswith("_") and name not in ("today","db","tz","paused"):
+            lock=object.__getattribute__(self,"_lock") if "_lock" in object.__getattribute__(self,"__dict__") else None
+            if lock:
+                def wrapped(*a,**k):
+                    with lock: return attr(*a,**k)
+                return wrapped
+        return attr
+    def __init__(self,path="data/nexora.db",tz="America/Fortaleza"):
+        self.tz=tz;self._lock=threading.RLock()
         d=os.path.dirname(os.path.abspath(path));os.makedirs(d,exist_ok=True)
-        self.db=sqlite3.connect(path,timeout=10);self.db.row_factory=sqlite3.Row
+        self._conn=sqlite3.connect(path,timeout=10,check_same_thread=False);self._conn.row_factory=sqlite3.Row;self.db=_LockedConn(self._conn,self._lock);del self._conn
         self.db.execute("PRAGMA foreign_keys=ON");self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY,dedup_key TEXT UNIQUE NOT NULL,name TEXT,store TEXT,category TEXT,price REAL,url TEXT,affiliate_url TEXT,data TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -15,9 +77,31 @@ class Repo:
         CREATE TABLE IF NOT EXISTS coupons(id INTEGER PRIMARY KEY,code TEXT,store TEXT,expires TEXT);
         CREATE TABLE IF NOT EXISTS marketplaces(name TEXT PRIMARY KEY,enabled INTEGER);
         CREATE TABLE IF NOT EXISTS offers(id INTEGER PRIMARY KEY,product_id INTEGER UNIQUE REFERENCES products(id),score REAL,valid INTEGER);
-        CREATE UNIQUE INDEX IF NOT EXISTS ux_pub ON publications(product_id,channel,date(sent_at));
-        CREATE TABLE IF NOT EXISTS reservations(id INTEGER PRIMARY KEY,product_id INTEGER REFERENCES products(id),channel TEXT,day TEXT,status TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(product_id,channel,day));
+
+        CREATE TABLE IF NOT EXISTS reservations(id INTEGER PRIMARY KEY,product_id INTEGER REFERENCES products(id),channel TEXT,day TEXT,status TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_res_active ON reservations(product_id,channel,day) WHERE status IN ('PENDING','SENT','UNKNOWN');
         """)
+        self.db.isolation_level=None
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+            cols=[r[1] for r in self.db.execute("PRAGMA table_info(publications)")]
+            if "day" not in cols: self.db.execute("ALTER TABLE publications ADD COLUMN day TEXT")
+            from datetime import timezone as _tz
+            for rid,ts in self.db.execute("SELECT id,sent_at FROM publications WHERE day IS NULL").fetchall():
+                try:
+                    dt=datetime.fromisoformat(ts)
+                    if dt.tzinfo is None: dt=dt.replace(tzinfo=_tz.utc)
+                    dia=dt.astimezone(ZoneInfo(self.tz)).date().isoformat()
+                except Exception as e: raise RuntimeError(f"timestamp histórico inválido na migração: {ts!r}") from e
+                self.db.execute("UPDATE publications SET day=? WHERE id=?",(dia,rid))
+            self.db.execute("DROP INDEX IF EXISTS ux_pub_day");self.db.execute("CREATE UNIQUE INDEX ux_pub_day ON publications(product_id,channel,day,dry_run)")
+            self.db.execute("DROP INDEX IF EXISTS ux_pub")
+            self.db.execute("COMMIT")
+        except Exception:
+            try: self.db.execute("ROLLBACK")
+            except Exception: pass
+            raise
+        finally: self.db.isolation_level=""
     def add_product(self,p):
         try:
             with self.db:
@@ -39,11 +123,13 @@ class Repo:
         with self.db: self.db.execute("INSERT INTO offers(product_id,score,valid) VALUES(?,?,?) ON CONFLICT(product_id) DO UPDATE SET score=excluded.score,valid=excluded.valid",(pid,score,int(valid)))
     def get_offer(self,pid):
         r=self.db.execute("SELECT * FROM offers WHERE product_id=?",(pid,)).fetchone();return dict(r) if r else None
-    def count_today(self):
-        return self.db.execute("SELECT COUNT(*) FROM publications WHERE date(sent_at)=date('now') AND dry_run=0").fetchone()[0]
-    def log_publication(self,pid,channel,dry):
+    def count_today(self,tz='America/Fortaleza',now=None,channel=None):
+        q="SELECT COUNT(*) FROM reservations WHERE day=? AND status IN ('PENDING','SENT','UNKNOWN')";a=[self.today(tz,now=now)]
+        if channel is not None: q+=' AND channel=?';a.append(channel)
+        return self.db.execute(q,a).fetchone()[0]
+    def log_publication(self,pid,channel,dry,tz="America/Fortaleza",now=None):
         try:
-            with self.db: self.db.execute("INSERT INTO publications(product_id,channel,dry_run) VALUES(?,?,?)",(pid,channel,int(dry)))
+            with self.db: self.db.execute("INSERT INTO publications(product_id,channel,dry_run,day) VALUES(?,?,?,?)",(pid,channel,int(dry),self.today(tz,now=now)))
             return True
         except sqlite3.IntegrityError: return False
     def stats(self): return {t:self.db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ["products","publications"]}
@@ -56,13 +142,17 @@ class Repo:
     def paused(self): return self.get_setting("paused","false")=="true"
     def set_paused(self,v): self.set_setting("paused","true" if v else "false")
 
-    def today(self,tz="America/Fortaleza"): return datetime.now(ZoneInfo(tz)).date().isoformat()
-    def reserve(self,pid,channel,limit,tz="America/Fortaleza"):
-        day=self.today(tz);c=self.db
+    def today(self,tz="America/Fortaleza",now=None): return (now or datetime.now(ZoneInfo(tz))).astimezone(ZoneInfo(tz)).date().isoformat()
+    def reserve(self,*a,**k):
+        with self._lock: return self._reserve_locked(*a,**k)
+    def _reserve_locked(self,pid,channel,limit,tz="America/Fortaleza",now=None):
+        day=self.today(tz,now=now);c=self.db
         c.execute("BEGIN IMMEDIATE")
         try:
-            n=c.execute("SELECT COUNT(*) FROM reservations WHERE day=? AND status IN ('PENDING','SENT','UNKNOWN')",(day,)).fetchone()[0]
+            n=c.execute("SELECT COUNT(*) FROM reservations WHERE day=? AND channel=? AND status IN ('PENDING','SENT','UNKNOWN')",(day,channel)).fetchone()[0]
             if n>=limit: c.execute("ROLLBACK");return None
+            cur=c.execute("UPDATE reservations SET status='PENDING' WHERE product_id=? AND channel=? AND day=? AND status='FAILED'",(pid,channel,day))
+            if cur.rowcount: rid=c.execute("SELECT id FROM reservations WHERE product_id=? AND channel=? AND day=?",(pid,channel,day)).fetchone()[0];c.execute("COMMIT");return rid
             cur=c.execute("INSERT OR IGNORE INTO reservations(product_id,channel,day,status) VALUES(?,?,?,'PENDING')",(pid,channel,day))
             if cur.rowcount==0: c.execute("ROLLBACK");return None
             rid=cur.lastrowid;c.execute("COMMIT");return rid
@@ -72,5 +162,5 @@ class Repo:
         with self.db: self.db.execute("UPDATE reservations SET status=? WHERE id=?",(status,rid))
     def recover_stale(self,minutes=30):
         with self.db:
-            cur=self.db.execute("UPDATE reservations SET status='UNKNOWN' WHERE status='PENDING' AND created_at<datetime('now',?)",(f"-{minutes} minutes",))
+            cur=self.db.execute("UPDATE reservations SET status='UNKNOWN' WHERE status='PENDING' AND created_at<=datetime('now',?)",(f"-{minutes} minutes",))
             return cur.rowcount
