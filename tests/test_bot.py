@@ -301,3 +301,14 @@ def test_publicacao_dia_fuso(tmp_path):
     assert r.log_publication(pid,"@c",True,now=noite)
     assert not r.log_publication(pid,"@c",True,now=noite)
     assert r.log_publication(pid,"@c",True,now=datetime(2026,12,24,3,30,tzinfo=timezone.utc))
+
+def test_stop_antes_run(tmp_path):
+    from app.telegram_bot import TelegramBot
+    from types import SimpleNamespace
+    r=Repo(str(tmp_path/"t.db"));bot=TelegramBot(SimpleNamespace(telegram_token="t",admin_ids=set(),dry_run=True),r)
+    bot.stop();bot.stop();bot.run();bot.poll_once();assert not bot.running
+def test_migracao_idempotente(tmp_path):
+    db=str(tmp_path/"t.db");r=Repo(db);pid=r.add_product(prod());assert r.log_publication(pid,"@c",True)
+    r2=Repo(db);assert r2.stats()["publications"]==1
+    idx=[x[1] for x in r2.db.execute("PRAGMA index_list(publications)")]
+    assert "ux_pub_day" in idx and "ux_pub" not in idx

@@ -23,7 +23,9 @@ class Repo:
         if "day" not in cols:
             self.db.execute("ALTER TABLE publications ADD COLUMN day TEXT")
             self.db.execute("UPDATE publications SET day=date(sent_at) WHERE day IS NULL")
-        self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_pub_day ON publications(product_id,channel,day)")
+        self.db.execute("DROP INDEX IF EXISTS ux_pub")
+        try: self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_pub_day ON publications(product_id,channel,day)")
+        except Exception as e: raise RuntimeError(f"conflito na migração de publicações, histórico preservado: {e}")
         self.db.commit()
     def add_product(self,p):
         try:

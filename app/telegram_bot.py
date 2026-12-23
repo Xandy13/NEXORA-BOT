@@ -24,6 +24,7 @@ class TelegramBot:
             if self._stop.is_set(): break
             self.process(u)
     def run(self):
+        if self._stop.is_set(): return
         self.running=True;delay=1
         while self.running:
             try: self.poll_once();delay=1

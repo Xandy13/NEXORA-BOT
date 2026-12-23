@@ -22,5 +22,5 @@ class Publisher:
         if not isinstance(data,dict) or "ok" not in data: self.repo.set_reservation(rid,"UNKNOWN");return False,"resposta ambígua do Telegram (resultado incerto)"
         if data.get("ok") is False: self.repo.set_reservation(rid,"FAILED");return False,f"Telegram recusou: {data.get('description','rejeição confirmada')}"
         if data.get("ok") is not True or not http_ok: self.repo.set_reservation(rid,"UNKNOWN");return False,"resposta ambígua do Telegram (resultado incerto)"
-        self.repo.set_reservation(rid,"SENT");self.repo.log_publication(pid,self.channel,False)
+        self.repo.set_reservation(rid,"SENT");self.repo.log_publication(pid,self.channel,False,getattr(self.config,"timezone","America/Fortaleza") if self.config else "America/Fortaleza")
         return True,"publicado e confirmado pela API"
