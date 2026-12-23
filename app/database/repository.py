@@ -20,23 +20,27 @@ class Repo:
         CREATE TABLE IF NOT EXISTS reservations(id INTEGER PRIMARY KEY,product_id INTEGER REFERENCES products(id),channel TEXT,day TEXT,status TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
         CREATE UNIQUE INDEX IF NOT EXISTS ux_res_active ON reservations(product_id,channel,day) WHERE status IN ('PENDING','SENT','UNKNOWN');
         """)
-        cols=[r[1] for r in self.db.execute("PRAGMA table_info(publications)")]
-        if "day" not in cols:
-            self.db.execute("ALTER TABLE publications ADD COLUMN day TEXT")
+        self.db.isolation_level=None
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+            cols=[r[1] for r in self.db.execute("PRAGMA table_info(publications)")]
+            if "day" not in cols: self.db.execute("ALTER TABLE publications ADD COLUMN day TEXT")
             from datetime import timezone as _tz
             for rid,ts in self.db.execute("SELECT id,sent_at FROM publications WHERE day IS NULL").fetchall():
                 try:
                     dt=datetime.fromisoformat(ts)
                     if dt.tzinfo is None: dt=dt.replace(tzinfo=_tz.utc)
                     dia=dt.astimezone(ZoneInfo(self.tz)).date().isoformat()
-                except Exception as e:
-                    self.db.rollback();raise RuntimeError(f"timestamp histórico inválido na migração: {ts!r}") from e
+                except Exception as e: raise RuntimeError(f"timestamp histórico inválido na migração: {ts!r}") from e
                 self.db.execute("UPDATE publications SET day=? WHERE id=?",(dia,rid))
-        try: self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_pub_day ON publications(product_id,channel,day)")
-        except Exception as e:
-            self.db.rollback();raise RuntimeError(f"conflito na migração de publicações, histórico e proteção antiga preservados: {e}")
-        self.db.execute("DROP INDEX IF EXISTS ux_pub")
-        self.db.commit()
+            self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_pub_day ON publications(product_id,channel,day)")
+            self.db.execute("DROP INDEX IF EXISTS ux_pub")
+            self.db.execute("COMMIT")
+        except Exception:
+            try: self.db.execute("ROLLBACK")
+            except Exception: pass
+            raise
+        finally: self.db.isolation_level=""
     def add_product(self,p):
         try:
             with self.db:

@@ -6,8 +6,8 @@ class TelegramBot:
     def api(self,method,**kw):
         with self._lock:
             if self._stop.is_set(): raise RuntimeError("bot encerrado")
-        r=self.session.post(f"https://api.telegram.org/bot{self.config.telegram_token}/{method}",json=kw,timeout=10)
-        data=r.json()
+            r=self.session.post(f"https://api.telegram.org/bot{self.config.telegram_token}/{method}",json=kw,timeout=10)
+            data=r.json()
         if not isinstance(data,dict) or data.get("ok") is not True: raise RuntimeError("Telegram recusou")
         return data.get("result",[])
     def process(self,update):
