@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 class _LockedCursor:
     def __init__(self,cur,lock): object.__setattr__(self,"_c",cur);object.__setattr__(self,"_l",lock)
     def __getattr__(self,name):
+        if name=="connection": raise AttributeError("conexão original não exposta")
         attr=getattr(object.__getattribute__(self,"_c"),name)
         if callable(attr):
             def wrapped(*a,**k):
@@ -11,7 +12,10 @@ class _LockedCursor:
                     r=attr(*a,**k)
                     return _LockedCursor(r,object.__getattribute__(self,"_l")) if hasattr(r,"fetchone") else r
             return wrapped
-        return attr
+        with object.__getattribute__(self,"_l"): return attr
+    def __setattr__(self,name,value):
+        if name in ("_c","_l"): raise AttributeError("atributo interno protegido")
+        with object.__getattribute__(self,"_l"): setattr(object.__getattribute__(self,"_c"),name,value)
     def __iter__(self):
         with object.__getattribute__(self,"_l"): return iter(object.__getattribute__(self,"_c").fetchall())
 class _LockedConn:
@@ -25,7 +29,9 @@ class _LockedConn:
                     return _LockedCursor(r,object.__getattribute__(self,"_l")) if hasattr(r,"fetchone") else r
             return wrapped
         return attr
-    def __setattr__(self,name,value): setattr(object.__getattribute__(self,"_c"),name,value)
+    def __setattr__(self,name,value):
+        if name in ("_c","_l"): raise AttributeError("atributo interno protegido")
+        with object.__getattribute__(self,"_l"): setattr(object.__getattribute__(self,"_c"),name,value)
     def __enter__(self):
         object.__getattribute__(self,"_l").acquire();object.__getattribute__(self,"_c").__enter__();return self
     def __exit__(self,*a):
