@@ -5,7 +5,7 @@ class Repo:
     def __init__(self,path="data/nexora.db",tz="America/Fortaleza"):
         self.tz=tz
         d=os.path.dirname(os.path.abspath(path));os.makedirs(d,exist_ok=True)
-        self.db=sqlite3.connect(path,timeout=10);self.db.row_factory=sqlite3.Row
+        self.db=sqlite3.connect(path,timeout=10,check_same_thread=False);self.db.row_factory=sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON");self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY,dedup_key TEXT UNIQUE NOT NULL,name TEXT,store TEXT,category TEXT,price REAL,url TEXT,affiliate_url TEXT,data TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -33,7 +33,7 @@ class Repo:
                     dia=dt.astimezone(ZoneInfo(self.tz)).date().isoformat()
                 except Exception as e: raise RuntimeError(f"timestamp histórico inválido na migração: {ts!r}") from e
                 self.db.execute("UPDATE publications SET day=? WHERE id=?",(dia,rid))
-            self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_pub_day ON publications(product_id,channel,day)")
+            self.db.execute("DROP INDEX IF EXISTS ux_pub_day");self.db.execute("CREATE UNIQUE INDEX ux_pub_day ON publications(product_id,channel,day,dry_run)")
             self.db.execute("DROP INDEX IF EXISTS ux_pub")
             self.db.execute("COMMIT")
         except Exception:
