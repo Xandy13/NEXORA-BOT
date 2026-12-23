@@ -2,10 +2,11 @@ from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse
 import math
 def _url_ok(u):
+    if not isinstance(u,str) or any(ord(c)<=32 or ord(c)==127 for c in u): return False
     try:
         x=urlparse(u);port=x.port
         import re as _re
-        return x.scheme=="https" and bool(x.hostname) and bool(_re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+",x.hostname)) and not x.username and not x.password and (port is None or 1<=port<=65535) and len(u)<=2048 and " " not in u
+        return x.scheme=="https" and bool(x.hostname) and bool(_re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+",x.hostname)) and len(x.hostname)<=253 and all(1<=len(r)<=63 for r in x.hostname.split(".")) and not x.username and not x.password and (port is None or 1<=port<=65535) and len(u)<=2048 and " " not in u
     except Exception: return False
 def _aware(dt):
     if not isinstance(dt,datetime): return None
