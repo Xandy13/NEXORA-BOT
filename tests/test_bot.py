@@ -450,5 +450,5 @@ def test_stop_tenta_lock_deterministico(tmp_path):
     t2=threading.Thread(target=lambda:(bot.stop(),parou.set()),name="stop-thread");t2.start()
     assert tentou.wait(5) and not parou.is_set()
     libera.set();t1.join(5);t2.join(5)
-    assert parou.is_set() and not bot.running
+    assert parou.is_set() and not bot.running and not t1.is_alive() and not t2.is_alive()
     n=len(chamadas);bot.run();assert len(chamadas)==n
