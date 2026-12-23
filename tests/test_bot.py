@@ -118,10 +118,12 @@ def test_concorrencia_real_threads(tmp_path):
         r.db.execute("DELETE FROM reservations");r.db.commit()
         results=[];barrier=threading.Barrier(2)
         def go(pid):
-            repo=Repo(path);barrier.wait();results.append(repo.reserve(pid,"@c",1))
+            try:
+                repo=Repo(path);barrier.wait();results.append(repo.reserve(pid,"@c",1))
+            except Exception as e: results.append(e)
         ts=[threading.Thread(target=go,args=(p,)) for p in pids]
         [t.start() for t in ts];[t.join() for t in ts]
-        assert sum(x is not None for x in results)==1
+        assert len(results)==2 and not any(isinstance(x,Exception) for x in results) and sum(x is not None for x in results)==1 and r.count_today()==1
 def test_failed_libera_unknown_ocupa(tmp_path):
     r=Repo(str(tmp_path/"t.db"));pid=r.add_product(prod())
     rid=r.reserve(pid,"@c",1);r.set_reservation(rid,"FAILED")
@@ -133,3 +135,22 @@ def test_fuso_virada(tmp_path):
     # 02:30 UTC = 23:30 do dia anterior em Fortaleza
     assert r.today(now=datetime(2026,12,24,2,30,tzinfo=timezone.utc))=="2026-12-23"
     assert r.today(now=datetime(2026,12,24,3,30,tzinfo=timezone.utc))=="2026-12-24"
+
+def test_transporte_unknown_e_rejeicao_failed(tmp_path,monkeypatch):
+    import requests as rq
+    for exc in [rq.Timeout,rq.ConnectionError]:
+        pub,r,pid=_pub(tmp_path,monkeypatch)
+        with patch("app.publisher.telegram.requests.post",side_effect=exc):
+            assert not pub.publish(pid,"oi")[0]
+        assert r.db.execute("SELECT status FROM reservations").fetchone()[0]=="UNKNOWN"
+        r.db.execute("DELETE FROM reservations");r.db.execute("DELETE FROM offers");r.db.execute("DELETE FROM price_history");r.db.execute("DELETE FROM products");r.db.commit()
+    pub,r,pid=_pub(tmp_path,monkeypatch)
+    with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=True,json=lambda:{"ok":False,"description":"no"})):
+        assert not pub.publish(pid,"oi")[0]
+    assert r.db.execute("SELECT status FROM reservations").fetchone()[0]=="FAILED"
+def test_reserva_virada_dia(tmp_path):
+    from datetime import datetime,timezone
+    r=Repo(str(tmp_path/"t.db"));pid=r.add_product(prod())
+    antes=datetime(2026,12,24,2,30,tzinfo=timezone.utc);depois=datetime(2026,12,24,3,30,tzinfo=timezone.utc)
+    assert r.reserve(pid,"@c",1,now=antes) is not None and r.count_today(now=antes)==1 and r.count_today(now=depois)==0
+    assert r.reserve(pid,"@c",1,now=depois) is not None and r.count_today(now=depois)==1

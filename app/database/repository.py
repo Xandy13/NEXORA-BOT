@@ -40,8 +40,8 @@ class Repo:
         with self.db: self.db.execute("INSERT INTO offers(product_id,score,valid) VALUES(?,?,?) ON CONFLICT(product_id) DO UPDATE SET score=excluded.score,valid=excluded.valid",(pid,score,int(valid)))
     def get_offer(self,pid):
         r=self.db.execute("SELECT * FROM offers WHERE product_id=?",(pid,)).fetchone();return dict(r) if r else None
-    def count_today(self,tz='America/Fortaleza'):
-        return self.db.execute("SELECT COUNT(*) FROM reservations WHERE day=? AND status IN ('PENDING','SENT','UNKNOWN')",(self.today(tz),)).fetchone()[0]
+    def count_today(self,tz='America/Fortaleza',now=None):
+        return self.db.execute("SELECT COUNT(*) FROM reservations WHERE day=? AND status IN ('PENDING','SENT','UNKNOWN')",(self.today(tz,now=now),)).fetchone()[0]
     def log_publication(self,pid,channel,dry):
         try:
             with self.db: self.db.execute("INSERT INTO publications(product_id,channel,dry_run) VALUES(?,?,?)",(pid,channel,int(dry)))
@@ -58,8 +58,8 @@ class Repo:
     def set_paused(self,v): self.set_setting("paused","true" if v else "false")
 
     def today(self,tz="America/Fortaleza",now=None): return (now or datetime.now(ZoneInfo(tz))).astimezone(ZoneInfo(tz)).date().isoformat()
-    def reserve(self,pid,channel,limit,tz="America/Fortaleza"):
-        day=self.today(tz);c=self.db
+    def reserve(self,pid,channel,limit,tz="America/Fortaleza",now=None):
+        day=self.today(tz,now=now);c=self.db
         c.execute("BEGIN IMMEDIATE")
         try:
             n=c.execute("SELECT COUNT(*) FROM reservations WHERE day=? AND status IN ('PENDING','SENT','UNKNOWN')",(day,)).fetchone()[0]

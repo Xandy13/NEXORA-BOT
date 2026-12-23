@@ -18,7 +18,7 @@ class Publisher:
             r=requests.post(f"https://api.telegram.org/bot{self.token}/sendMessage",json={"chat_id":self.channel,"text":text},timeout=15)
             data=r.json()
         except requests.Timeout: self.repo.set_reservation(rid,"UNKNOWN");return False,"timeout (resultado incerto)"
-        except requests.RequestException: self.repo.set_reservation(rid,"FAILED");return False,"falha de conexão"
+        except requests.RequestException: self.repo.set_reservation(rid,"UNKNOWN");return False,"falha de transporte (resultado incerto)"
         except ValueError: self.repo.set_reservation(rid,"UNKNOWN");return False,"JSON inválido"
         if not isinstance(data,dict): self.repo.set_reservation(rid,"UNKNOWN");return False,"resposta inesperada do Telegram"
         if not r.ok or data.get("ok") is not True: self.repo.set_reservation(rid,"FAILED");return False,f"Telegram recusou: {data.get('description','sem ok')}"
