@@ -1,5 +1,5 @@
 import time, requests, threading
-from .admin.commands import handle
+from .admin.commands import handle, oferta_step, _load
 class TelegramBot:
     def __init__(self,config,repo,session=requests):
         self.config=config;self.repo=repo;self.session=session;self.offset=int(repo.get_setting("telegram_offset")) if repo.get_setting("telegram_offset") else None;self.running=False;self._stop=threading.Event();self._lock=threading.RLock()
@@ -17,7 +17,12 @@ class TelegramBot:
     def _process_locked(self,update):
         msg=update.get("message") or {};text=(msg.get("text") or "").strip()
         reply=None
-        if text.startswith("/"):
+        uid=(msg.get("from") or {}).get("id")
+        if text and not text.startswith("/") and _load(self.repo,uid):
+            reply=oferta_step(text,self.repo,user_id=uid,config=self.config)
+            chat=(msg.get("chat") or {}).get("id")
+            if chat is not None: self.api("sendMessage",chat_id=chat,text=reply)
+        elif text.startswith("/"):
             cmd=text.split()[0].split("@")[0]
             reply=handle(cmd,self.repo,user_id=(msg.get("from") or {}).get("id"),config=self.config)
             chat=(msg.get("chat") or {}).get("id")
