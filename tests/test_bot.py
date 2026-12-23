@@ -281,3 +281,174 @@ def test_unknown_json_ok_limite1(tmp_path,monkeypatch):
             assert not pub.publish(pid2,"oi")[0];assert m.call_count==0
         assert _status(r)=="UNKNOWN"
         assert r.db.execute("SELECT COUNT(*) FROM reservations WHERE status IN ('PENDING','SENT','UNKNOWN')").fetchone()[0]==1
+
+def test_offset_so_apos_sucesso(tmp_path):
+    from app.telegram_bot import TelegramBot
+    from types import SimpleNamespace
+    r=Repo(str(tmp_path/"t.db"));cfg=SimpleNamespace(telegram_token="t",admin_ids=set(),dry_run=True)
+    bot=TelegramBot(cfg,r)
+    bot.api=lambda *a,**k: (_ for _ in ()).throw(RuntimeError("falha"))
+    try: bot.process({"update_id":10,"message":{"text":"/ajuda","chat":{"id":1},"from":{"id":2}}})
+    except RuntimeError: pass
+    assert bot.offset is None
+    bot.api=lambda *a,**k: []
+    bot.process({"update_id":10,"message":{"text":"/ajuda","chat":{"id":1},"from":{"id":2}}});assert bot.offset==11
+    bot.process({"update_id":11});assert bot.offset==12
+def test_publicacao_dia_fuso(tmp_path):
+    from datetime import datetime,timezone
+    r=Repo(str(tmp_path/"t.db"));pid=r.add_product(prod())
+    noite=datetime(2026,12,24,2,30,tzinfo=timezone.utc)  # 23:30 Fortaleza dia 23
+    assert r.log_publication(pid,"@c",True,now=noite)
+    assert not r.log_publication(pid,"@c",True,now=noite)
+    assert r.log_publication(pid,"@c",True,now=datetime(2026,12,24,3,30,tzinfo=timezone.utc))
+
+def test_stop_antes_run(tmp_path):
+    from app.telegram_bot import TelegramBot
+    from types import SimpleNamespace
+    r=Repo(str(tmp_path/"t.db"));bot=TelegramBot(SimpleNamespace(telegram_token="t",admin_ids=set(),dry_run=True),r)
+    bot.stop();bot.stop();bot.run();bot.poll_once();assert not bot.running
+def test_migracao_idempotente(tmp_path):
+    db=str(tmp_path/"t.db");r=Repo(db);pid=r.add_product(prod());assert r.log_publication(pid,"@c",True)
+    r2=Repo(db);assert r2.stats()["publications"]==1
+    idx=[x[1] for x in r2.db.execute("PRAGMA index_list(publications)")]
+    assert "ux_pub_day" in idx and "ux_pub" not in idx
+
+def test_migracao_converte_fuso(tmp_path):
+    import sqlite3
+    db=str(tmp_path/"legado.db");c=sqlite3.connect(db)
+    c.executescript("CREATE TABLE publications(id INTEGER PRIMARY KEY,product_id INTEGER,channel TEXT,dry_run INTEGER,sent_at TEXT);CREATE UNIQUE INDEX ux_pub ON publications(product_id,channel,date(sent_at));INSERT INTO publications VALUES(1,1,'@c',1,'2026-12-24 02:30:00')")
+    c.commit();c.close()
+    r=Repo(db)
+    assert r.db.execute("SELECT day FROM publications").fetchone()[0]=="2026-12-23"
+    idx=[x[1] for x in r.db.execute("PRAGMA index_list(publications)")]
+    assert "ux_pub_day" in idx and "ux_pub" not in idx
+
+def test_timestamp_offset_e_invalido(tmp_path):
+    import sqlite3,pytest
+    for ts,esperado in [("2026-12-24T02:30:00+00:00","2026-12-23")]:
+        db=str(tmp_path/"a.db");c=sqlite3.connect(db)
+        c.executescript(f"CREATE TABLE publications(id INTEGER PRIMARY KEY,product_id INTEGER,channel TEXT,dry_run INTEGER,sent_at TEXT);INSERT INTO publications VALUES(1,1,'@c',1,'{ts}')");c.commit();c.close()
+        assert Repo(db).db.execute("SELECT day FROM publications").fetchone()[0]==esperado
+    db=str(tmp_path/"b.db");c=sqlite3.connect(db)
+    c.executescript("CREATE TABLE publications(id INTEGER PRIMARY KEY,product_id INTEGER,channel TEXT,dry_run INTEGER,sent_at TEXT);INSERT INTO publications VALUES(1,1,'@c',1,'lixo')");c.commit();c.close()
+    with pytest.raises(RuntimeError): Repo(db)
+
+def test_rollback_timestamp_invalido(tmp_path):
+    import sqlite3,pytest
+    db=str(tmp_path/"legado.db");c=sqlite3.connect(db)
+    c.executescript("CREATE TABLE publications(id INTEGER PRIMARY KEY,product_id INTEGER,channel TEXT,dry_run INTEGER,sent_at TEXT);CREATE UNIQUE INDEX ux_pub ON publications(product_id,channel,date(sent_at));INSERT INTO publications VALUES(1,1,'@c',1,'lixo')");c.commit();c.close()
+    with pytest.raises(RuntimeError): Repo(db)
+    c=sqlite3.connect(db)
+    assert "day" not in [r[1] for r in c.execute("PRAGMA table_info(publications)")]
+    assert "ux_pub" in [r[1] for r in c.execute("PRAGMA index_list(publications)")]
+    assert c.execute("SELECT COUNT(*) FROM publications").fetchone()[0]==1
+    c.execute("UPDATE publications SET sent_at='2026-12-24 02:30:00'");c.commit();c.close()
+    assert Repo(db).db.execute("SELECT day FROM publications").fetchone()[0]=="2026-12-23"
+def test_process_apos_stop(tmp_path):
+    from app.telegram_bot import TelegramBot
+    from types import SimpleNamespace
+    r=Repo(str(tmp_path/"t.db"));bot=TelegramBot(SimpleNamespace(telegram_token="t",admin_ids={"2"},dry_run=True),r)
+    bot.stop()
+    assert bot.process({"update_id":5,"message":{"text":"/pausar","chat":{"id":1},"from":{"id":2}}}) is None
+    assert not r.paused and bot.offset is None
+
+def test_conflito_indice_rollback_recuperacao(tmp_path):
+    import sqlite3,pytest
+    db=str(tmp_path/"legado.db");c=sqlite3.connect(db)
+    # dois registros dias UTC diferentes, mesmo dia Fortaleza apos conversao
+    c.executescript("CREATE TABLE publications(id INTEGER PRIMARY KEY,product_id INTEGER,channel TEXT,dry_run INTEGER,sent_at TEXT);CREATE UNIQUE INDEX ux_pub ON publications(product_id,channel,date(sent_at));INSERT INTO publications VALUES(1,1,'@c',1,'2026-12-23 12:00:00'),(2,1,'@c',1,'2026-12-24 02:30:00')");c.commit();c.close()
+    with pytest.raises(sqlite3.IntegrityError): Repo(db)
+    c=sqlite3.connect(db)
+    assert "day" not in [r[1] for r in c.execute("PRAGMA table_info(publications)")]
+    assert "ux_pub" in [r[1] for r in c.execute("PRAGMA index_list(publications)")]
+    assert c.execute("SELECT COUNT(*) FROM publications").fetchone()[0]==2
+    c.execute("UPDATE publications SET channel='@outro' WHERE id=2");c.commit();c.close()
+    r=Repo(db);idx=[x[1] for x in r.db.execute("PRAGMA index_list(publications)")]
+    assert "ux_pub_day" in idx and "ux_pub" not in idx and r.stats()["publications"]==2
+    assert Repo(db).stats()["publications"]==2
+def test_stop_espera_processamento(tmp_path):
+    import threading
+    from app.telegram_bot import TelegramBot
+    from types import SimpleNamespace
+    r=Repo(str(tmp_path/"t.db"));bot=TelegramBot(SimpleNamespace(telegram_token="t",admin_ids={"2"},dry_run=True),r)
+    entrou,libera,parou=threading.Event(),threading.Event(),threading.Event()
+    def api_lento(*a,**k): entrou.set();libera.wait(5);return []
+    bot.api=api_lento
+    t1=threading.Thread(target=lambda: bot.process({"update_id":1,"message":{"text":"/ajuda","chat":{"id":1},"from":{"id":2}}}));t1.start()
+    assert entrou.wait(5)
+    t2=threading.Thread(target=lambda:(bot.stop(),parou.set()));t2.start()
+    assert not parou.wait(0.3)
+    libera.set();t1.join(5);t2.join(5);assert parou.is_set() and not t1.is_alive()
+    assert bot.process({"update_id":2,"message":{"text":"/pausar","chat":{"id":1},"from":{"id":2}}}) is None and not r.paused
+
+def test_run_stop_simultaneos(tmp_path):
+    import threading
+    from app.telegram_bot import TelegramBot
+    from types import SimpleNamespace
+    r=Repo(str(tmp_path/"t.db"));bot=TelegramBot(SimpleNamespace(telegram_token="t",admin_ids=set(),dry_run=True),r)
+    chamadas=[];barreira=threading.Barrier(2)
+    def api(*a,**k): chamadas.append(a);return []
+    bot.api=api
+    def rodar(): barreira.wait(5);bot.run()
+    def parar(): barreira.wait(5);bot.stop();bot.stop()
+    ts=[threading.Thread(target=rodar),threading.Thread(target=parar)]
+    [t.start() for t in ts];[t.join(5) for t in ts]
+    assert not any(t.is_alive() for t in ts) and not bot.running
+    n=len(chamadas);bot.run();assert len(chamadas)==n
+
+def test_run_stop_deterministico(tmp_path):
+    import threading
+    from app.telegram_bot import TelegramBot
+    from types import SimpleNamespace
+    entrou,libera,parou=threading.Event(),threading.Event(),threading.Event();chamadas=[]
+    class Sessao:
+        def post(self,*a,**k):
+            chamadas.append(a);entrou.set();libera.wait(5)
+            return Mock(ok=True,json=lambda:{"ok":True,"result":[]})
+    r=Repo(str(tmp_path/"t.db"))
+    bot=TelegramBot(SimpleNamespace(telegram_token="t",admin_ids=set(),dry_run=True),r,session=Sessao())
+    t1=threading.Thread(target=bot.run);t1.start();assert entrou.wait(5)
+    t2=threading.Thread(target=lambda:(bot.stop(),parou.set()));t2.start()
+    assert not parou.wait(0.3)
+    libera.set();t1.join(5);t2.join(5)
+    assert parou.is_set() and not t1.is_alive() and not bot.running
+    n=len(chamadas);bot.run();bot.stop();assert len(chamadas)==n
+def test_stop_primeiro_sem_http(tmp_path):
+    import threading
+    from app.telegram_bot import TelegramBot
+    from types import SimpleNamespace
+    chamadas=[]
+    class Sessao:
+        def post(self,*a,**k): chamadas.append(a);return Mock(ok=True,json=lambda:{"ok":True,"result":[]})
+    r=Repo(str(tmp_path/"t.db"))
+    bot=TelegramBot(SimpleNamespace(telegram_token="t",admin_ids=set(),dry_run=True),r,session=Sessao())
+    bot.stop();t=threading.Thread(target=bot.run);t.start();t.join(5)
+    assert not t.is_alive() and chamadas==[];bot.stop()
+
+def test_stop_tenta_lock_deterministico(tmp_path):
+    import threading
+    from app.telegram_bot import TelegramBot
+    from types import SimpleNamespace
+    entrou,libera,tentou,parou=threading.Event(),threading.Event(),threading.Event(),threading.Event();chamadas=[]
+    class Sessao:
+        def post(self,*a,**k):
+            chamadas.append(a);entrou.set();libera.wait(5)
+            return Mock(ok=True,json=lambda:{"ok":True,"result":[]})
+    r=Repo(str(tmp_path/"t.db"))
+    bot=TelegramBot(SimpleNamespace(telegram_token="t",admin_ids=set(),dry_run=True),r,session=Sessao())
+    real=bot._lock;nome_stop={}
+    class Wrapper:
+        def __enter__(self):
+            if threading.current_thread().name=="stop-thread":
+                if real.acquire(blocking=False):
+                    real.release();raise AssertionError("lock deveria estar ocupado")
+                tentou.set()
+            real.acquire();return self
+        def __exit__(self,*a): real.release()
+    bot._lock=Wrapper()
+    t1=threading.Thread(target=bot.run);t1.start();assert entrou.wait(5)
+    t2=threading.Thread(target=lambda:(bot.stop(),parou.set()),name="stop-thread");t2.start()
+    assert tentou.wait(5) and not parou.is_set()
+    libera.set();t1.join(5);t2.join(5)
+    assert parou.is_set() and not bot.running and not t1.is_alive() and not t2.is_alive()
+    n=len(chamadas);bot.run();assert len(chamadas)==n

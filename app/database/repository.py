@@ -2,7 +2,8 @@ import sqlite3, os, math
 from datetime import datetime
 from zoneinfo import ZoneInfo
 class Repo:
-    def __init__(self,path="data/nexora.db"):
+    def __init__(self,path="data/nexora.db",tz="America/Fortaleza"):
+        self.tz=tz
         d=os.path.dirname(os.path.abspath(path));os.makedirs(d,exist_ok=True)
         self.db=sqlite3.connect(path,timeout=10);self.db.row_factory=sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON");self.db.execute("PRAGMA journal_mode=WAL")
@@ -15,10 +16,31 @@ class Repo:
         CREATE TABLE IF NOT EXISTS coupons(id INTEGER PRIMARY KEY,code TEXT,store TEXT,expires TEXT);
         CREATE TABLE IF NOT EXISTS marketplaces(name TEXT PRIMARY KEY,enabled INTEGER);
         CREATE TABLE IF NOT EXISTS offers(id INTEGER PRIMARY KEY,product_id INTEGER UNIQUE REFERENCES products(id),score REAL,valid INTEGER);
-        CREATE UNIQUE INDEX IF NOT EXISTS ux_pub ON publications(product_id,channel,date(sent_at));
+
         CREATE TABLE IF NOT EXISTS reservations(id INTEGER PRIMARY KEY,product_id INTEGER REFERENCES products(id),channel TEXT,day TEXT,status TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
         CREATE UNIQUE INDEX IF NOT EXISTS ux_res_active ON reservations(product_id,channel,day) WHERE status IN ('PENDING','SENT','UNKNOWN');
         """)
+        self.db.isolation_level=None
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+            cols=[r[1] for r in self.db.execute("PRAGMA table_info(publications)")]
+            if "day" not in cols: self.db.execute("ALTER TABLE publications ADD COLUMN day TEXT")
+            from datetime import timezone as _tz
+            for rid,ts in self.db.execute("SELECT id,sent_at FROM publications WHERE day IS NULL").fetchall():
+                try:
+                    dt=datetime.fromisoformat(ts)
+                    if dt.tzinfo is None: dt=dt.replace(tzinfo=_tz.utc)
+                    dia=dt.astimezone(ZoneInfo(self.tz)).date().isoformat()
+                except Exception as e: raise RuntimeError(f"timestamp histórico inválido na migração: {ts!r}") from e
+                self.db.execute("UPDATE publications SET day=? WHERE id=?",(dia,rid))
+            self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_pub_day ON publications(product_id,channel,day)")
+            self.db.execute("DROP INDEX IF EXISTS ux_pub")
+            self.db.execute("COMMIT")
+        except Exception:
+            try: self.db.execute("ROLLBACK")
+            except Exception: pass
+            raise
+        finally: self.db.isolation_level=""
     def add_product(self,p):
         try:
             with self.db:
@@ -42,9 +64,9 @@ class Repo:
         r=self.db.execute("SELECT * FROM offers WHERE product_id=?",(pid,)).fetchone();return dict(r) if r else None
     def count_today(self,tz='America/Fortaleza',now=None):
         return self.db.execute("SELECT COUNT(*) FROM reservations WHERE day=? AND status IN ('PENDING','SENT','UNKNOWN')",(self.today(tz,now=now),)).fetchone()[0]
-    def log_publication(self,pid,channel,dry):
+    def log_publication(self,pid,channel,dry,tz="America/Fortaleza",now=None):
         try:
-            with self.db: self.db.execute("INSERT INTO publications(product_id,channel,dry_run) VALUES(?,?,?)",(pid,channel,int(dry)))
+            with self.db: self.db.execute("INSERT INTO publications(product_id,channel,dry_run,day) VALUES(?,?,?,?)",(pid,channel,int(dry),self.today(tz,now=now)))
             return True
         except sqlite3.IntegrityError: return False
     def stats(self): return {t:self.db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ["products","publications"]}
