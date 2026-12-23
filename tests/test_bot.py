@@ -545,3 +545,13 @@ def test_sem_acesso_global_registro(tmp_path):
     import app.database.repository as repo_mod
     assert not hasattr(repo_mod,"_REG") and not hasattr(repo_mod,"_REG_GET") and not hasattr(repo_mod,"_REG_PUT")
     r=Repo(str(tmp_path/"t.db"));assert r.db.execute("SELECT 1").fetchone()[0]==1
+
+def test_proxy_bloqueia_no_lock(tmp_path):
+    import threading
+    r=Repo(str(tmp_path/"t.db"));cur=r.db.execute("SELECT 1 UNION SELECT 2")
+    for operacao in [lambda: r.db.execute("SELECT 1"),lambda: cur.fetchone(),lambda: cur.fetchall(),lambda: list(cur)]:
+        terminou=threading.Event();r._lock.acquire()
+        t=threading.Thread(target=lambda op=operacao:(op(),terminou.set()));t.start()
+        assert not terminou.wait(0.3)
+        r._lock.release();t.join(5);assert terminou.is_set() and not t.is_alive()
+    assert type(r.db.execute("SELECT 1")).__name__=="_LockedCursor"
