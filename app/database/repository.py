@@ -160,5 +160,5 @@ class Repo:
         with self.db: self.db.execute("UPDATE reservations SET status=? WHERE id=?",(status,rid))
     def recover_stale(self,minutes=30):
         with self.db:
-            cur=self.db.execute("UPDATE reservations SET status='UNKNOWN' WHERE status='PENDING' AND created_at<datetime('now',?)",(f"-{minutes} minutes",))
+            cur=self.db.execute("UPDATE reservations SET status='UNKNOWN' WHERE status='PENDING' AND created_at<=datetime('now',?)",(f"-{minutes} minutes",))
             return cur.rowcount
