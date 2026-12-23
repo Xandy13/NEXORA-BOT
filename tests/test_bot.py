@@ -622,8 +622,12 @@ def test_limite_por_canal(tmp_path):
     assert r.count_today(channel="@a")==1
     assert r.count_today(channel="@b")==1
     import threading as th
-    res=[]
-    def w(i): res.append(r.reserve(pids[3+i],"@c",1))
+    res=[];erros=[]
+    def w(i):
+        try: res.append(r.reserve(pids[3+i],"@c",1))
+        except Exception as e: erros.append(e)
     ts=[th.Thread(target=w,args=(i,)) for i in range(5)]
-    [t.start() for t in ts];[t.join(5) for t in ts]
-    assert sum(1 for x in res if x)==1
+    [t.start() for t in ts];[t.join(10) for t in ts]
+    assert not any(t.is_alive() for t in ts)
+    assert erros==[]
+    assert len(res)==5 and sum(1 for x in res if x)==1
