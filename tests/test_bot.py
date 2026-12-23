@@ -351,3 +351,32 @@ def test_process_apos_stop(tmp_path):
     bot.stop()
     assert bot.process({"update_id":5,"message":{"text":"/pausar","chat":{"id":1},"from":{"id":2}}}) is None
     assert not r.paused and bot.offset is None
+
+def test_conflito_indice_rollback_recuperacao(tmp_path):
+    import sqlite3,pytest
+    db=str(tmp_path/"legado.db");c=sqlite3.connect(db)
+    # dois registros dias UTC diferentes, mesmo dia Fortaleza apos conversao
+    c.executescript("CREATE TABLE publications(id INTEGER PRIMARY KEY,product_id INTEGER,channel TEXT,dry_run INTEGER,sent_at TEXT);CREATE UNIQUE INDEX ux_pub ON publications(product_id,channel,date(sent_at));INSERT INTO publications VALUES(1,1,'@c',1,'2026-12-23 12:00:00'),(2,1,'@c',1,'2026-12-24 02:30:00')");c.commit();c.close()
+    with pytest.raises(Exception): Repo(db)
+    c=sqlite3.connect(db)
+    assert "day" not in [r[1] for r in c.execute("PRAGMA table_info(publications)")]
+    assert "ux_pub" in [r[1] for r in c.execute("PRAGMA index_list(publications)")]
+    assert c.execute("SELECT COUNT(*) FROM publications").fetchone()[0]==2
+    c.execute("UPDATE publications SET channel='@outro' WHERE id=2");c.commit();c.close()
+    r=Repo(db);idx=[x[1] for x in r.db.execute("PRAGMA index_list(publications)")]
+    assert "ux_pub_day" in idx and "ux_pub" not in idx and r.stats()["publications"]==2
+    assert Repo(db).stats()["publications"]==2
+def test_stop_espera_processamento(tmp_path):
+    import threading
+    from app.telegram_bot import TelegramBot
+    from types import SimpleNamespace
+    r=Repo(str(tmp_path/"t.db"));bot=TelegramBot(SimpleNamespace(telegram_token="t",admin_ids={"2"},dry_run=True),r)
+    entrou,libera,parou=threading.Event(),threading.Event(),threading.Event()
+    def api_lento(*a,**k): entrou.set();libera.wait(5);return []
+    bot.api=api_lento
+    t1=threading.Thread(target=lambda: bot.process({"update_id":1,"message":{"text":"/ajuda","chat":{"id":1},"from":{"id":2}}}));t1.start()
+    assert entrou.wait(5)
+    t2=threading.Thread(target=lambda:(bot.stop(),parou.set()));t2.start()
+    assert not parou.wait(0.3)
+    libera.set();t1.join(5);t2.join(5);assert parou.is_set() and not t1.is_alive()
+    assert bot.process({"update_id":2,"message":{"text":"/pausar","chat":{"id":1},"from":{"id":2}}}) is None and not r.paused
