@@ -546,15 +546,6 @@ def test_sem_acesso_global_registro(tmp_path):
     assert not hasattr(repo_mod,"_REG") and not hasattr(repo_mod,"_REG_GET") and not hasattr(repo_mod,"_REG_PUT")
     r=Repo(str(tmp_path/"t.db"));assert r.db.execute("SELECT 1").fetchone()[0]==1
 
-def test_proxy_bloqueia_no_lock(tmp_path):
-    import threading
-    r=Repo(str(tmp_path/"t.db"));cur=r.db.execute("SELECT 1 UNION SELECT 2")
-    for operacao in [lambda: r.db.execute("SELECT 1"),lambda: cur.fetchone(),lambda: cur.fetchall(),lambda: list(cur)]:
-        terminou=threading.Event();r._lock.acquire()
-        t=threading.Thread(target=lambda op=operacao:(op(),terminou.set()));t.start()
-        assert not terminou.wait(0.3)
-        r._lock.release();t.join(5);assert terminou.is_set() and not t.is_alive()
-    assert type(r.db.execute("SELECT 1")).__name__=="_LockedCursor"
 
 def test_proxy_prova_tentativa_lock(tmp_path,monkeypatch):
     import threading
@@ -574,3 +565,39 @@ def test_proxy_prova_tentativa_lock(tmp_path,monkeypatch):
     t=threading.Thread(target=lambda:(r.db.execute("SELECT 1").fetchone(),terminou.set()),name="op");t.start()
     assert tentou.wait(5) and not terminou.is_set()
     r._lock.release();t.join(5);assert terminou.is_set() and not t.is_alive()
+
+def test_matriz_proxy_lock(tmp_path,monkeypatch):
+    import threading
+    Real=threading.RLock
+    operacoes=[
+        lambda r,cur: r.db.execute("SELECT 1"),
+        lambda r,cur: r.db.executescript("SELECT 1"),
+        lambda r,cur: r.db.isolation_level,
+        lambda r,cur: setattr(r.db,"isolation_level",""),
+        lambda r,cur: cur.fetchone(),
+        lambda r,cur: cur.fetchall(),
+        lambda r,cur: cur.fetchmany(1),
+        lambda r,cur: list(cur),
+        lambda r,cur: cur.description,
+        lambda r,cur: r.db.execute("SELECT 1").fetchone(),
+    ]
+    for i,op in enumerate(operacoes):
+        tentou=threading.Event()
+        class Instrumentado:
+            def __init__(self): self._real=Real()
+            def acquire(self,blocking=True,timeout=-1):
+                if threading.current_thread().name=="op" and not self._real.acquire(blocking=False):
+                    tentou.set();return self._real.acquire()
+                return self._real.acquire(blocking,timeout) if blocking else self._real.acquire(blocking=False)
+            def release(self): self._real.release()
+            def __enter__(self): self.acquire();return self
+            def __exit__(self,*a): self.release()
+        monkeypatch.setattr(threading,"RLock",Instrumentado)
+        r=Repo(str(tmp_path/f"t{i}.db"));monkeypatch.setattr(threading,"RLock",Real)
+        cur=r.db.execute("SELECT 1 UNION SELECT 2")
+        terminou=threading.Event();r._lock.acquire()
+        t=threading.Thread(target=lambda:(op(r,cur),terminou.set()),name="op");t.start()
+        assert tentou.wait(5),i
+        assert not terminou.is_set(),i
+        r._lock.release();t.join(5)
+        assert terminou.is_set() and not t.is_alive(),i
