@@ -16,12 +16,11 @@ class Publisher:
         if rid is None: return False,"limite diário atingido ou duplicada"
         try:
             r=requests.post(f"https://api.telegram.org/bot{self.token}/sendMessage",json={"chat_id":self.channel,"text":text},timeout=15)
-            data=r.json()
-        except requests.Timeout: self.repo.set_reservation(rid,"UNKNOWN");return False,"timeout (resultado incerto)"
-        except requests.RequestException: self.repo.set_reservation(rid,"UNKNOWN");return False,"falha de transporte (resultado incerto)"
-        except ValueError: self.repo.set_reservation(rid,"UNKNOWN");return False,"JSON inválido"
+            data=r.json(); http_ok=r.ok
+        except Exception:
+            self.repo.set_reservation(rid,"UNKNOWN");return False,"falha de comunicação/interpretação (resultado incerto)"
         if not isinstance(data,dict) or "ok" not in data: self.repo.set_reservation(rid,"UNKNOWN");return False,"resposta ambígua do Telegram (resultado incerto)"
         if data.get("ok") is False: self.repo.set_reservation(rid,"FAILED");return False,f"Telegram recusou: {data.get('description','rejeição confirmada')}"
-        if data.get("ok") is not True or not r.ok: self.repo.set_reservation(rid,"UNKNOWN");return False,"resposta ambígua do Telegram (resultado incerto)"
+        if data.get("ok") is not True or not http_ok: self.repo.set_reservation(rid,"UNKNOWN");return False,"resposta ambígua do Telegram (resultado incerto)"
         self.repo.set_reservation(rid,"SENT");self.repo.log_publication(pid,self.channel,False)
         return True,"publicado e confirmado pela API"

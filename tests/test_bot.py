@@ -182,3 +182,17 @@ def test_publisher_usa_timezone_config(tmp_path,monkeypatch):
     r=Repo(str(tmp_path/"t.db"));pid=r.add_product(prod());pub=Publisher(r,config=cfg)
     with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=True,json=lambda:{"ok":True})): assert pub.publish(pid,"oi")[0]
     assert r.count_today(tz="UTC")==1
+
+def test_excecao_inesperada_unknown(tmp_path,monkeypatch):
+    pub,r,pid=_pub(tmp_path,monkeypatch)
+    with patch("app.publisher.telegram.requests.post",side_effect=RuntimeError("boom")): assert not pub.publish(pid,"oi")[0]
+    assert r.db.execute("SELECT status FROM reservations").fetchone()[0]=="UNKNOWN" and r.count_today()==1
+def test_spy_timezone(tmp_path,monkeypatch):
+    from app.config import load_config
+    monkeypatch.setenv("TIMEZONE","UTC");monkeypatch.setenv("DRY_RUN","false");monkeypatch.setenv("TELEGRAM_BOT_TOKEN","t");monkeypatch.setenv("TELEGRAM_CHANNEL_ID","@c")
+    cfg=load_config(str(tmp_path/"x.env"));r=Repo(str(tmp_path/"t.db"));pid=r.add_product(prod())
+    orig=r.reserve;calls=[]
+    r.reserve=lambda *a,**k:(calls.append((a,k)),orig(*a,**k))[1]
+    pub=Publisher(r,config=cfg)
+    with patch("app.publisher.telegram.requests.post",return_value=Mock(ok=True,json=lambda:{"ok":True})): pub.publish(pid,"oi")
+    assert calls and (calls[0][1].get("tz")=="UTC" or "UTC" in calls[0][0])
