@@ -123,8 +123,10 @@ class Repo:
         with self.db: self.db.execute("INSERT INTO offers(product_id,score,valid) VALUES(?,?,?) ON CONFLICT(product_id) DO UPDATE SET score=excluded.score,valid=excluded.valid",(pid,score,int(valid)))
     def get_offer(self,pid):
         r=self.db.execute("SELECT * FROM offers WHERE product_id=?",(pid,)).fetchone();return dict(r) if r else None
-    def count_today(self,tz='America/Fortaleza',now=None):
-        return self.db.execute("SELECT COUNT(*) FROM reservations WHERE day=? AND status IN ('PENDING','SENT','UNKNOWN')",(self.today(tz,now=now),)).fetchone()[0]
+    def count_today(self,tz='America/Fortaleza',now=None,channel=None):
+        q="SELECT COUNT(*) FROM reservations WHERE day=? AND status IN ('PENDING','SENT','UNKNOWN')";a=[self.today(tz,now=now)]
+        if channel is not None: q+=' AND channel=?';a.append(channel)
+        return self.db.execute(q,a).fetchone()[0]
     def log_publication(self,pid,channel,dry,tz="America/Fortaleza",now=None):
         try:
             with self.db: self.db.execute("INSERT INTO publications(product_id,channel,dry_run,day) VALUES(?,?,?,?)",(pid,channel,int(dry),self.today(tz,now=now)))
@@ -147,7 +149,7 @@ class Repo:
         day=self.today(tz,now=now);c=self.db
         c.execute("BEGIN IMMEDIATE")
         try:
-            n=c.execute("SELECT COUNT(*) FROM reservations WHERE day=? AND status IN ('PENDING','SENT','UNKNOWN')",(day,)).fetchone()[0]
+            n=c.execute("SELECT COUNT(*) FROM reservations WHERE day=? AND channel=? AND status IN ('PENDING','SENT','UNKNOWN')",(day,channel)).fetchone()[0]
             if n>=limit: c.execute("ROLLBACK");return None
             cur=c.execute("UPDATE reservations SET status='PENDING' WHERE product_id=? AND channel=? AND day=? AND status='FAILED'",(pid,channel,day))
             if cur.rowcount: rid=c.execute("SELECT id FROM reservations WHERE product_id=? AND channel=? AND day=?",(pid,channel,day)).fetchone()[0];c.execute("COMMIT");return rid
