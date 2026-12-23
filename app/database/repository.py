@@ -15,10 +15,16 @@ class Repo:
         CREATE TABLE IF NOT EXISTS coupons(id INTEGER PRIMARY KEY,code TEXT,store TEXT,expires TEXT);
         CREATE TABLE IF NOT EXISTS marketplaces(name TEXT PRIMARY KEY,enabled INTEGER);
         CREATE TABLE IF NOT EXISTS offers(id INTEGER PRIMARY KEY,product_id INTEGER UNIQUE REFERENCES products(id),score REAL,valid INTEGER);
-        CREATE UNIQUE INDEX IF NOT EXISTS ux_pub ON publications(product_id,channel,date(sent_at));
+
         CREATE TABLE IF NOT EXISTS reservations(id INTEGER PRIMARY KEY,product_id INTEGER REFERENCES products(id),channel TEXT,day TEXT,status TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
         CREATE UNIQUE INDEX IF NOT EXISTS ux_res_active ON reservations(product_id,channel,day) WHERE status IN ('PENDING','SENT','UNKNOWN');
         """)
+        cols=[r[1] for r in self.db.execute("PRAGMA table_info(publications)")]
+        if "day" not in cols:
+            self.db.execute("ALTER TABLE publications ADD COLUMN day TEXT")
+            self.db.execute("UPDATE publications SET day=date(sent_at) WHERE day IS NULL")
+        self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_pub_day ON publications(product_id,channel,day)")
+        self.db.commit()
     def add_product(self,p):
         try:
             with self.db:
@@ -42,9 +48,9 @@ class Repo:
         r=self.db.execute("SELECT * FROM offers WHERE product_id=?",(pid,)).fetchone();return dict(r) if r else None
     def count_today(self,tz='America/Fortaleza',now=None):
         return self.db.execute("SELECT COUNT(*) FROM reservations WHERE day=? AND status IN ('PENDING','SENT','UNKNOWN')",(self.today(tz,now=now),)).fetchone()[0]
-    def log_publication(self,pid,channel,dry):
+    def log_publication(self,pid,channel,dry,tz="America/Fortaleza",now=None):
         try:
-            with self.db: self.db.execute("INSERT INTO publications(product_id,channel,dry_run) VALUES(?,?,?)",(pid,channel,int(dry)))
+            with self.db: self.db.execute("INSERT INTO publications(product_id,channel,dry_run,day) VALUES(?,?,?,?)",(pid,channel,int(dry),self.today(tz,now=now)))
             return True
         except sqlite3.IntegrityError: return False
     def stats(self): return {t:self.db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ["products","publications"]}
