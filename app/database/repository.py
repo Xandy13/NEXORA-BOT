@@ -33,7 +33,7 @@ class Repo:
                     dia=dt.astimezone(ZoneInfo(self.tz)).date().isoformat()
                 except Exception as e: raise RuntimeError(f"timestamp histórico inválido na migração: {ts!r}") from e
                 self.db.execute("UPDATE publications SET day=? WHERE id=?",(dia,rid))
-            self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_pub_day ON publications(product_id,channel,day,dry_run)")
+            self.db.execute("DROP INDEX IF EXISTS ux_pub_day");self.db.execute("CREATE UNIQUE INDEX ux_pub_day ON publications(product_id,channel,day,dry_run)")
             self.db.execute("DROP INDEX IF EXISTS ux_pub")
             self.db.execute("COMMIT")
         except Exception:
