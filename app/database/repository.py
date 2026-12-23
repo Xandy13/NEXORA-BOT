@@ -1,48 +1,51 @@
-import sqlite3, os, math, threading
+import sqlite3, os, math, threading, weakref
 from datetime import datetime
 from zoneinfo import ZoneInfo
+_REG=weakref.WeakKeyDictionary()
 class _LockedCursor:
-    def __getattribute__(self,name):
-        if name in ("_c","_l"): raise AttributeError("atributo interno protegido")
-        return object.__getattribute__(self,name)
-    def __init__(self,cur,lock): object.__setattr__(self,"_c",cur);object.__setattr__(self,"_l",lock)
+    __slots__=("__weakref__",)
+    def __init__(self,cur,lock): _REG[self]=(cur,lock)
     def __getattr__(self,name):
         if name=="connection": raise AttributeError("conexão original não exposta")
-        attr=getattr(object.__getattribute__(self,"_c"),name)
-        if callable(attr):
-            def wrapped(*a,**k):
-                with object.__getattribute__(self,"_l"):
-                    r=attr(*a,**k)
-                    return _LockedCursor(r,object.__getattribute__(self,"_l")) if hasattr(r,"fetchone") else r
-            return wrapped
-        with object.__getattribute__(self,"_l"): return attr
+        cur,lock=_REG[self]
+        with lock:
+            attr=getattr(cur,name)
+            if callable(attr):
+                def wrapped(*a,**k):
+                    with lock:
+                        r=attr(*a,**k)
+                        return _LockedCursor(r,lock) if hasattr(r,"fetchone") else r
+                return wrapped
+            return attr
     def __setattr__(self,name,value):
-        if name in ("_c","_l"): raise AttributeError("atributo interno protegido")
-        with object.__getattribute__(self,"_l"): setattr(object.__getattribute__(self,"_c"),name,value)
+        cur,lock=_REG[self]
+        with lock: setattr(cur,name,value)
     def __iter__(self):
-        with object.__getattribute__(self,"_l"): return iter(object.__getattribute__(self,"_c").fetchall())
+        cur,lock=_REG[self]
+        with lock: return iter(cur.fetchall())
 class _LockedConn:
-    def __getattribute__(self,name):
-        if name in ("_c","_l"): raise AttributeError("atributo interno protegido")
-        return object.__getattribute__(self,name)
-    def __init__(self,conn,lock): object.__setattr__(self,"_c",conn);object.__setattr__(self,"_l",lock)
+    __slots__=("__weakref__",)
+    def __init__(self,conn,lock): _REG[self]=(conn,lock)
     def __getattr__(self,name):
-        attr=getattr(object.__getattribute__(self,"_c"),name)
-        if callable(attr):
-            def wrapped(*a,**k):
-                with object.__getattribute__(self,"_l"):
-                    r=attr(*a,**k)
-                    return _LockedCursor(r,object.__getattribute__(self,"_l")) if hasattr(r,"fetchone") else r
-            return wrapped
-        return attr
+        conn,lock=_REG[self]
+        with lock:
+            attr=getattr(conn,name)
+            if callable(attr):
+                def wrapped(*a,**k):
+                    with lock:
+                        r=attr(*a,**k)
+                        return _LockedCursor(r,lock) if hasattr(r,"fetchone") else r
+                return wrapped
+            return attr
     def __setattr__(self,name,value):
-        if name in ("_c","_l"): raise AttributeError("atributo interno protegido")
-        with object.__getattribute__(self,"_l"): setattr(object.__getattribute__(self,"_c"),name,value)
+        conn,lock=_REG[self]
+        with lock: setattr(conn,name,value)
     def __enter__(self):
-        object.__getattribute__(self,"_l").acquire();object.__getattribute__(self,"_c").__enter__();return self
+        conn,lock=_REG[self];lock.acquire();conn.__enter__();return self
     def __exit__(self,*a):
-        try: return object.__getattribute__(self,"_c").__exit__(*a)
-        finally: object.__getattribute__(self,"_l").release()
+        conn,lock=_REG[self]
+        try: return conn.__exit__(*a)
+        finally: lock.release()
 class Repo:
     def __getattribute__(self,name):
         attr=object.__getattribute__(self,name)
