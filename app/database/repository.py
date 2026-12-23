@@ -25,8 +25,12 @@ class Repo:
             self.db.execute("ALTER TABLE publications ADD COLUMN day TEXT")
             from datetime import timezone as _tz
             for rid,ts in self.db.execute("SELECT id,sent_at FROM publications WHERE day IS NULL").fetchall():
-                try: dia=datetime.fromisoformat(ts).replace(tzinfo=_tz.utc).astimezone(ZoneInfo(self.tz)).date().isoformat()
-                except Exception: dia=(ts or "")[:10]
+                try:
+                    dt=datetime.fromisoformat(ts)
+                    if dt.tzinfo is None: dt=dt.replace(tzinfo=_tz.utc)
+                    dia=dt.astimezone(ZoneInfo(self.tz)).date().isoformat()
+                except Exception as e:
+                    self.db.rollback();raise RuntimeError(f"timestamp histórico inválido na migração: {ts!r}") from e
                 self.db.execute("UPDATE publications SET day=? WHERE id=?",(dia,rid))
         try: self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_pub_day ON publications(product_id,channel,day)")
         except Exception as e:

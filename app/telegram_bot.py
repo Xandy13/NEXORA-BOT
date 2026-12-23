@@ -2,8 +2,10 @@ import time, requests, threading
 from .admin.commands import handle
 class TelegramBot:
     def __init__(self,config,repo,session=requests):
-        self.config=config;self.repo=repo;self.session=session;self.offset=None;self.running=False;self._stop=threading.Event()
+        self.config=config;self.repo=repo;self.session=session;self.offset=None;self.running=False;self._stop=threading.Event();self._lock=threading.Lock()
     def api(self,method,**kw):
+        with self._lock:
+            if self._stop.is_set(): raise RuntimeError("bot encerrado")
         r=self.session.post(f"https://api.telegram.org/bot{self.config.telegram_token}/{method}",json=kw,timeout=10)
         data=r.json()
         if not isinstance(data,dict) or data.get("ok") is not True: raise RuntimeError("Telegram recusou")
@@ -24,9 +26,12 @@ class TelegramBot:
             if self._stop.is_set(): break
             self.process(u)
     def run(self):
-        if self._stop.is_set(): return
-        self.running=True;delay=1
+        with self._lock:
+            if self._stop.is_set(): return
+            self.running=True
+        delay=1
         while self.running:
             try: self.poll_once();delay=1
             except Exception: self._stop.wait(delay);delay=min(delay*2,60)
-    def stop(self): self.running=False;self._stop.set()
+    def stop(self):
+        with self._lock: self.running=False;self._stop.set()

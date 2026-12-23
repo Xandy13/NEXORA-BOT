@@ -4,7 +4,7 @@ from .database.repository import Repo
 from .scheduler.jobs import make_scheduler
 from .telegram_bot import TelegramBot
 def main():
-    cfg=load_config();repo=Repo(cfg.database_path);repo.recover_stale()
+    cfg=load_config();repo=Repo(cfg.database_path,tz=cfg.timezone);repo.recover_stale()
     print("NEXORA BOT iniciado",repo.stats(),"dry_run=",cfg.dry_run,"limite=",cfg.daily_limit,"pausado=",repo.paused,flush=True)
     sched=make_scheduler(cfg,repo);sched.start()
     bot=TelegramBot(cfg,repo) if cfg.telegram_token else None

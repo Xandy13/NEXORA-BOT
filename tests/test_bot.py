@@ -322,3 +322,13 @@ def test_migracao_converte_fuso(tmp_path):
     assert r.db.execute("SELECT day FROM publications").fetchone()[0]=="2026-12-23"
     idx=[x[1] for x in r.db.execute("PRAGMA index_list(publications)")]
     assert "ux_pub_day" in idx and "ux_pub" not in idx
+
+def test_timestamp_offset_e_invalido(tmp_path):
+    import sqlite3,pytest
+    for ts,esperado in [("2026-12-24T02:30:00+00:00","2026-12-23")]:
+        db=str(tmp_path/"a.db");c=sqlite3.connect(db)
+        c.executescript(f"CREATE TABLE publications(id INTEGER PRIMARY KEY,product_id INTEGER,channel TEXT,dry_run INTEGER,sent_at TEXT);INSERT INTO publications VALUES(1,1,'@c',1,'{ts}')");c.commit();c.close()
+        assert Repo(db).db.execute("SELECT day FROM publications").fetchone()[0]==esperado
+    db=str(tmp_path/"b.db");c=sqlite3.connect(db)
+    c.executescript("CREATE TABLE publications(id INTEGER PRIMARY KEY,product_id INTEGER,channel TEXT,dry_run INTEGER,sent_at TEXT);INSERT INTO publications VALUES(1,1,'@c',1,'lixo')");c.commit();c.close()
+    with pytest.raises(RuntimeError): Repo(db)
