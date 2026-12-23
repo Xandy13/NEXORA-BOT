@@ -555,3 +555,22 @@ def test_proxy_bloqueia_no_lock(tmp_path):
         assert not terminou.wait(0.3)
         r._lock.release();t.join(5);assert terminou.is_set() and not t.is_alive()
     assert type(r.db.execute("SELECT 1")).__name__=="_LockedCursor"
+
+def test_proxy_prova_tentativa_lock(tmp_path,monkeypatch):
+    import threading
+    Real=threading.RLock;tentou=threading.Event()
+    class Instrumentado:
+        def __init__(self): self._real=Real()
+        def acquire(self,blocking=True,timeout=-1):
+            if threading.current_thread().name=="op" and not self._real.acquire(blocking=False):
+                tentou.set();return self._real.acquire()
+            return self._real.acquire(blocking,timeout) if blocking else self._real.acquire(blocking=False)
+        def release(self): self._real.release()
+        def __enter__(self): self.acquire();return self
+        def __exit__(self,*a): self.release()
+    monkeypatch.setattr(threading,"RLock",Instrumentado)
+    r=Repo(str(tmp_path/"t.db"));monkeypatch.setattr(threading,"RLock",Real)
+    terminou=threading.Event();r._lock.acquire()
+    t=threading.Thread(target=lambda:(r.db.execute("SELECT 1").fetchone(),terminou.set()),name="op");t.start()
+    assert tentou.wait(5) and not terminou.is_set()
+    r._lock.release();t.join(5);assert terminou.is_set() and not t.is_alive()
