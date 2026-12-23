@@ -270,11 +270,14 @@ def test_unknown_json_e_ok_bloqueia(tmp_path,monkeypatch):
         assert r.db.execute("SELECT COUNT(*) FROM reservations WHERE status IN ('PENDING','SENT','UNKNOWN')").fetchone()[0]==1
         _clean(r)
 def test_unknown_json_ok_limite1(tmp_path,monkeypatch):
-    for fabrica in [_resp_json_ruim,_resp_ok_ruim]:
-        pub,r,pid=_pub(tmp_path,monkeypatch);pub.daily_limit=1
+    for i,fabrica in enumerate([_resp_json_ruim,_resp_ok_ruim]):
+        sub=tmp_path/str(i);sub.mkdir()
+        pub,r,pid=_pub(sub,monkeypatch);pub.daily_limit=1
         pid2=r.add_product(prod(url="https://exemplo.com/w",affiliate_url="https://exemplo.com/aw"))
+        assert pid is not None and pid2 is not None and pid!=pid2
         with patch("app.publisher.telegram.requests.post",return_value=fabrica()): pub.publish(pid,"oi")
+        assert _status(r)=="UNKNOWN" and r.count_today()==1
         with patch("app.publisher.telegram.requests.post") as m:
             assert not pub.publish(pid2,"oi")[0];assert m.call_count==0
-        assert _status(r)=="UNKNOWN" and r.count_today()==1
-        _clean(r)
+        assert _status(r)=="UNKNOWN"
+        assert r.db.execute("SELECT COUNT(*) FROM reservations WHERE status IN ('PENDING','SENT','UNKNOWN')").fetchone()[0]==1
