@@ -439,7 +439,10 @@ def test_stop_tenta_lock_deterministico(tmp_path):
     real=bot._lock;nome_stop={}
     class Wrapper:
         def __enter__(self):
-            if threading.current_thread().name=="stop-thread": tentou.set()
+            if threading.current_thread().name=="stop-thread":
+                if real.acquire(blocking=False):
+                    real.release();raise AssertionError("lock deveria estar ocupado")
+                tentou.set()
             real.acquire();return self
         def __exit__(self,*a): real.release()
     bot._lock=Wrapper()
