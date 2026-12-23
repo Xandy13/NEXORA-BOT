@@ -1,0 +1,76 @@
+import sqlite3, os, math
+from datetime import datetime
+from zoneinfo import ZoneInfo
+class Repo:
+    def __init__(self,path="data/nexora.db"):
+        d=os.path.dirname(os.path.abspath(path));os.makedirs(d,exist_ok=True)
+        self.db=sqlite3.connect(path,timeout=10);self.db.row_factory=sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys=ON");self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY,dedup_key TEXT UNIQUE NOT NULL,name TEXT,store TEXT,category TEXT,price REAL,url TEXT,affiliate_url TEXT,data TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS publications(id INTEGER PRIMARY KEY,product_id INTEGER REFERENCES products(id),channel TEXT,dry_run INTEGER,sent_at TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS price_history(id INTEGER PRIMARY KEY,product_id INTEGER REFERENCES products(id),price REAL,at TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT);
+        CREATE TABLE IF NOT EXISTS logs(id INTEGER PRIMARY KEY,message TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS coupons(id INTEGER PRIMARY KEY,code TEXT,store TEXT,expires TEXT);
+        CREATE TABLE IF NOT EXISTS marketplaces(name TEXT PRIMARY KEY,enabled INTEGER);
+        CREATE TABLE IF NOT EXISTS offers(id INTEGER PRIMARY KEY,product_id INTEGER UNIQUE REFERENCES products(id),score REAL,valid INTEGER);
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_pub ON publications(product_id,channel,date(sent_at));
+        CREATE TABLE IF NOT EXISTS reservations(id INTEGER PRIMARY KEY,product_id INTEGER REFERENCES products(id),channel TEXT,day TEXT,status TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(product_id,channel,day));
+        """)
+    def add_product(self,p):
+        try:
+            with self.db:
+                cur=self.db.execute("INSERT OR IGNORE INTO products(dedup_key,name,store,category,price,url,affiliate_url,data) VALUES(?,?,?,?,?,?,?,?)",(p.dedup_key,p.name,p.store,p.category,p.price,p.url,p.affiliate_url,p.model_dump_json()))
+                if cur.rowcount==0: return None
+                pid=cur.lastrowid
+                self.db.execute("INSERT INTO price_history(product_id,price) VALUES(?,?)",(pid,p.price))
+                return pid
+        except sqlite3.Error: raise
+    def update_price(self,pid,price):
+        if not isinstance(price,(int,float)) or math.isnan(price) or math.isinf(price) or price<=0: raise ValueError("preço inválido")
+        if not self.db.execute("SELECT 1 FROM products WHERE id=?",(pid,)).fetchone(): raise ValueError("produto inexistente")
+        with self.db:
+            self.db.execute("UPDATE products SET price=? WHERE id=?",(price,pid))
+            self.db.execute("INSERT INTO price_history(product_id,price) VALUES(?,?)",(pid,price))
+    def price_history(self,pid):
+        return [r["price"] for r in self.db.execute("SELECT price FROM price_history WHERE product_id=? ORDER BY id",(pid,))]
+    def upsert_offer(self,pid,score,valid):
+        with self.db: self.db.execute("INSERT INTO offers(product_id,score,valid) VALUES(?,?,?) ON CONFLICT(product_id) DO UPDATE SET score=excluded.score,valid=excluded.valid",(pid,score,int(valid)))
+    def get_offer(self,pid):
+        r=self.db.execute("SELECT * FROM offers WHERE product_id=?",(pid,)).fetchone();return dict(r) if r else None
+    def count_today(self):
+        return self.db.execute("SELECT COUNT(*) FROM publications WHERE date(sent_at)=date('now') AND dry_run=0").fetchone()[0]
+    def log_publication(self,pid,channel,dry):
+        try:
+            with self.db: self.db.execute("INSERT INTO publications(product_id,channel,dry_run) VALUES(?,?,?)",(pid,channel,int(dry)))
+            return True
+        except sqlite3.IntegrityError: return False
+    def stats(self): return {t:self.db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ["products","publications"]}
+
+    def set_setting(self,k,v):
+        with self.db: self.db.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(k,str(v)))
+    def get_setting(self,k,default=None):
+        r=self.db.execute("SELECT value FROM settings WHERE key=?",(k,)).fetchone();return r[0] if r else default
+    @property
+    def paused(self): return self.get_setting("paused","false")=="true"
+    def set_paused(self,v): self.set_setting("paused","true" if v else "false")
+
+    def today(self,tz="America/Fortaleza"): return datetime.now(ZoneInfo(tz)).date().isoformat()
+    def reserve(self,pid,channel,limit,tz="America/Fortaleza"):
+        day=self.today(tz);c=self.db
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            n=c.execute("SELECT COUNT(*) FROM reservations WHERE day=? AND status IN ('PENDING','SENT','UNKNOWN')",(day,)).fetchone()[0]
+            if n>=limit: c.execute("ROLLBACK");return None
+            cur=c.execute("INSERT OR IGNORE INTO reservations(product_id,channel,day,status) VALUES(?,?,?,'PENDING')",(pid,channel,day))
+            if cur.rowcount==0: c.execute("ROLLBACK");return None
+            rid=cur.lastrowid;c.execute("COMMIT");return rid
+        except Exception:
+            c.execute("ROLLBACK");raise
+    def set_reservation(self,rid,status):
+        with self.db: self.db.execute("UPDATE reservations SET status=? WHERE id=?",(status,rid))
+    def recover_stale(self,minutes=30):
+        with self.db:
+            cur=self.db.execute("UPDATE reservations SET status='UNKNOWN' WHERE status='PENDING' AND created_at<datetime('now',?)",(f"-{minutes} minutes",))
+            return cur.rowcount

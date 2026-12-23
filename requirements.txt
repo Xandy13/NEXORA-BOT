@@ -1,0 +1,5 @@
+pydantic
+requests
+apscheduler
+pytest
+python-dotenv
