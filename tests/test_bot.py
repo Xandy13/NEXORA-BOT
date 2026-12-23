@@ -424,3 +424,28 @@ def test_stop_primeiro_sem_http(tmp_path):
     bot=TelegramBot(SimpleNamespace(telegram_token="t",admin_ids=set(),dry_run=True),r,session=Sessao())
     bot.stop();t=threading.Thread(target=bot.run);t.start();t.join(5)
     assert not t.is_alive() and chamadas==[];bot.stop()
+
+def test_stop_tenta_lock_deterministico(tmp_path):
+    import threading
+    from app.telegram_bot import TelegramBot
+    from types import SimpleNamespace
+    entrou,libera,tentou,parou=threading.Event(),threading.Event(),threading.Event(),threading.Event();chamadas=[]
+    class Sessao:
+        def post(self,*a,**k):
+            chamadas.append(a);entrou.set();libera.wait(5)
+            return Mock(ok=True,json=lambda:{"ok":True,"result":[]})
+    r=Repo(str(tmp_path/"t.db"))
+    bot=TelegramBot(SimpleNamespace(telegram_token="t",admin_ids=set(),dry_run=True),r,session=Sessao())
+    real=bot._lock;nome_stop={}
+    class Wrapper:
+        def __enter__(self):
+            if threading.current_thread().name=="stop-thread": tentou.set()
+            real.acquire();return self
+        def __exit__(self,*a): real.release()
+    bot._lock=Wrapper()
+    t1=threading.Thread(target=bot.run);t1.start();assert entrou.wait(5)
+    t2=threading.Thread(target=lambda:(bot.stop(),parou.set()),name="stop-thread");t2.start()
+    assert tentou.wait(5) and not parou.is_set()
+    libera.set();t1.join(5);t2.join(5)
+    assert parou.is_set() and not bot.running
+    n=len(chamadas);bot.run();assert len(chamadas)==n
